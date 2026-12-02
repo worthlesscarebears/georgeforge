@@ -6,7 +6,7 @@ import itertools
 import json
 import logging
 import uuid
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from operator import attrgetter
 
 # Third Party
@@ -17,11 +17,13 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.handlers.wsgi import WSGIRequest
+from django.db.models import Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.template.defaultfilters import pluralize
+from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 # Alliance Auth
 from allianceauth.eveonline.models import EveCharacter
@@ -45,12 +47,24 @@ from georgeforge.tasks import (
     send_order_webhook,
     send_statusupdate_dm,
 )
+from georgeforge.templatetags.georgeforge_extras import (
+    evetype_icon_url,
+    evetype_pip_url,
+)
 
 from . import app_settings
 
 logger = logging.getLogger(__name__)
 
 CHECKOUT_SESSION_KEY = "georgeforge_checkout"
+
+ORDER_SELECT_RELATED = (
+    "user__profile__main_character",
+    "eve_type",
+    "deliverysystem",
+    "voucher_code",
+    "affiliation_discount",
+)
 
 
 @login_required
@@ -97,12 +111,12 @@ def my_orders(request: WSGIRequest) -> HttpResponse:
     """
 
     my_orders = (
-        Order.objects.select_related()
+        Order.objects.select_related(*ORDER_SELECT_RELATED)
         .filter(user=request.user, status__lt=Order.OrderStatus.DELIVERED)
         .order_by("-id")
     )
     done_orders = (
-        Order.objects.select_related()
+        Order.objects.select_related(*ORDER_SELECT_RELATED)
         .filter(user=request.user, status__gte=Order.OrderStatus.DELIVERED)
         .order_by("-id")
     )
@@ -121,17 +135,17 @@ def _validate_cart_payload(data: dict):
     """Validate a cart payload (items, delivery system, notes).
 
     Returns (lines, deliverysystem, notes, error). On error the first three
-    are None/empty and error is a plain string.
+    are None/empty and error is a translated message.
     """
     items = data.get("items", [])
     deliverysystem_id = data.get("deliverysystem_id")
     notes = data.get("notes", "")
 
     if not items:
-        return None, None, "", "No items in cart"
+        return None, None, "", _("No items in cart")
 
     if not deliverysystem_id:
-        return None, None, "", "Delivery system required"
+        return None, None, "", _("Delivery system required")
 
     try:
         deliverysystem = (
@@ -140,14 +154,14 @@ def _validate_cart_payload(data: dict):
             .system
         )
     except DeliverySystem.DoesNotExist:
-        return None, None, "", "Invalid or disabled delivery system"
+        return None, None, "", _("Invalid or disabled delivery system")
 
     quantities = {}
     for item in items:
         for_sale_id = item.get("for_sale_id")
         quantity = item.get("quantity", 1)
         if not isinstance(quantity, int) or quantity < 1:
-            return None, None, "", "Minimum quantity 1"
+            return None, None, "", _("Minimum quantity 1")
         quantities[for_sale_id] = quantities.get(for_sale_id, 0) + quantity
 
     lines = []
@@ -155,7 +169,7 @@ def _validate_cart_payload(data: dict):
         try:
             for_sale = ForSale.objects.get(id=for_sale_id)
         except ForSale.DoesNotExist:
-            return None, None, "", f"Item {for_sale_id} not found"
+            return None, None, "", _("Item %(id)s not found") % {"id": for_sale_id}
 
         lines.append(
             {
@@ -362,7 +376,7 @@ def _checkout_context(request: WSGIRequest):
 
     lines, deliverysystem, notes, error = _validate_cart_payload(cart)
     if error:
-        return None, _(error)
+        return None, error
 
     # managers may tick "Manager Options" to place the order under the
     # configured account instead of themselves
@@ -649,7 +663,7 @@ def checkout_prepare(request: WSGIRequest) -> HttpResponse:
 
     lines, deliverysystem, notes, error = _validate_cart_payload(data)
     if error:
-        messages.error(request, _(error))
+        messages.error(request, error)
         return redirect("georgeforge:store")
 
     previous = request.session.get(CHECKOUT_SESSION_KEY) or {}
@@ -761,11 +775,13 @@ def cart_checkout_api(request: WSGIRequest) -> JsonResponse:
     try:
         data = json.loads(request.body)
     except json.JSONDecodeError:
-        return JsonResponse({"success": False, "error": "Invalid JSON"}, status=400)
+        return JsonResponse(
+            {"success": False, "error": str(_("Invalid JSON"))}, status=400
+        )
 
     lines, deliverysystem, notes, error = _validate_cart_payload(data)
     if error:
-        return JsonResponse({"success": False, "error": error}, status=400)
+        return JsonResponse({"success": False, "error": str(error)}, status=400)
 
     orders = _create_orders(request, lines, deliverysystem, notes)
     deposit_instructions = _finalise_cart(request, orders)
@@ -798,17 +814,17 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
 
     """
     orders = (
-        Order.objects.select_related()
+        Order.objects.select_related(*ORDER_SELECT_RELATED)
         .filter(status__lt=Order.OrderStatus.DELIVERED)
         .order_by("-id")
     )
     done_orders = (
-        Order.objects.select_related()
+        Order.objects.select_related(*ORDER_SELECT_RELATED)
         .filter(status__gte=Order.OrderStatus.DELIVERED)
         .order_by("-id")
     )
     dsystems = []
-    for x in DeliverySystem.objects.select_related().all():
+    for x in DeliverySystem.objects.select_related("system").all():
         dsystems.append([x.system.id, x.friendly])
     context = {
         "all_orders": orders,
@@ -818,6 +834,216 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
     }
 
     return render(request, "georgeforge/views/all_orders.html", context)
+
+
+@login_required
+@require_GET
+def orders_data(request: WSGIRequest) -> JsonResponse:
+    """Server-side DataTables 2 JSON endpoint for orders."""
+    scope = request.GET.get("scope", "")
+    if scope == "mine":
+        if not request.user.has_perm("georgeforge.place_order"):
+            return JsonResponse({"error": str(_("Permission denied"))}, status=403)
+    elif scope == "all":
+        if not request.user.has_perm("georgeforge.manage_store"):
+            return JsonResponse({"error": str(_("Permission denied"))}, status=403)
+    else:
+        return JsonResponse({"error": str(_("Invalid scope"))}, status=400)
+
+    bucket = request.GET.get("bucket", "")
+    if bucket not in ("active", "completed"):
+        return JsonResponse({"error": str(_("Invalid bucket"))}, status=400)
+
+    base_qs = Order.objects.select_related(*ORDER_SELECT_RELATED)
+    if scope == "mine":
+        base_qs = base_qs.filter(user=request.user)
+    if bucket == "active":
+        base_qs = base_qs.filter(status__lt=Order.OrderStatus.DELIVERED)
+    else:
+        base_qs = base_qs.filter(status__gte=Order.OrderStatus.DELIVERED)
+
+    records_total = base_qs.count()
+
+    filtered_qs = base_qs
+    has_filter = False
+
+    status_filter_raw = (request.GET.get("status_filter") or "").strip()
+    if status_filter_raw:
+        try:
+            status_filter = int(status_filter_raw)
+        except ValueError:
+            status_filter = None
+        if status_filter in Order.OrderStatus.values:
+            filtered_qs = filtered_qs.filter(status=status_filter)
+            has_filter = True
+
+    search_value = (request.GET.get("search[value]") or "").strip()
+    if search_value:
+        has_filter = True
+        search_q = (
+            Q(eve_type__name__icontains=search_value)
+            | Q(deliverysystem__name__icontains=search_value)
+            | Q(estimated_delivery_date__icontains=search_value)
+        )
+        if search_value.isdigit():
+            search_q |= Q(id=int(search_value))
+
+        search_lower = search_value.lower()
+        matching_statuses = [
+            member.value
+            for member in Order.OrderStatus
+            if search_lower in str(member.label).lower()
+            or search_lower in member.name.lower()
+        ]
+        if matching_statuses:
+            search_q |= Q(status__in=matching_statuses)
+
+        if scope == "all":
+            search_q |= Q(
+                user__profile__main_character__character_name__icontains=search_value
+            ) | Q(user__username__icontains=search_value)
+            if bucket == "active":
+                search_q |= Q(notes__icontains=search_value)
+
+        filtered_qs = filtered_qs.filter(search_q)
+
+    records_filtered = filtered_qs.count() if has_filter else records_total
+
+    try:
+        draw = int(request.GET.get("draw", 1))
+    except (TypeError, ValueError):
+        draw = 1
+
+    try:
+        start = max(0, int(request.GET.get("start", 0)))
+    except (TypeError, ValueError):
+        start = 0
+
+    try:
+        length = max(1, min(int(request.GET.get("length", 25)), 100))
+    except (TypeError, ValueError):
+        length = 25
+
+    sort_field_map = {
+        "id": "id",
+        "eve_type_name": "eve_type__name",
+        "quantity": "quantity",
+        "delivery_system_name": "deliverysystem__name",
+        "paid": "paid",
+        "status": "status",
+        "estimated_delivery_date": "estimated_delivery_date",
+    }
+    if scope == "all":
+        sort_field_map["character_name"] = (
+            "user__profile__main_character__character_name"
+        )
+        positional_columns = [
+            "id",
+            "character_name",
+            "eve_type_name",
+            "quantity",
+            "delivery_system_name",
+            "paid",
+            "status",
+            "estimated_delivery_date",
+        ]
+    else:
+        positional_columns = [
+            "id",
+            "eve_type_name",
+            "quantity",
+            "delivery_system_name",
+            "paid",
+            "status",
+            "estimated_delivery_date",
+        ]
+
+    order_by_fields = []
+    order_idx = 0
+    while True:
+        col_param = request.GET.get(f"order[{order_idx}][column]")
+        if col_param is None:
+            break
+        direction = (request.GET.get(f"order[{order_idx}][dir]") or "asc").lower()
+        order_idx += 1
+
+        try:
+            col_idx = int(col_param)
+        except ValueError:
+            continue
+
+        col_key = (request.GET.get(f"columns[{col_idx}][data]") or "").strip()
+        if not col_key and 0 <= col_idx < len(positional_columns):
+            col_key = positional_columns[col_idx]
+
+        db_field = sort_field_map.get(col_key)
+        if db_field:
+            prefix = "-" if direction == "desc" else ""
+            order_by_fields.append(f"{prefix}{db_field}")
+
+    if not order_by_fields:
+        order_by_fields = ["-id"]
+    elif not any(field.lstrip("-") == "id" for field in order_by_fields):
+        order_by_fields.append("-id")
+
+    page = filtered_qs.order_by(*order_by_fields)[start : start + length]
+    include_admin_active = scope == "all" and bucket == "active"
+
+    data = []
+    for order in page:
+        main_character = getattr(
+            getattr(order.user, "profile", None), "main_character", None
+        )
+        main_char_name = (
+            main_character.character_name if main_character else order.user.username
+        )
+        if order.voucher_code:
+            discount_label = order.voucher_code.code
+        elif order.affiliation_discount:
+            discount_label = order.affiliation_discount.name
+        else:
+            discount_label = ""
+
+        row = {
+            "id": order.id,
+            "character_name": main_char_name,
+            "eve_type_id": order.eve_type_id,
+            "eve_type_name": order.eve_type.name,
+            "icon_url": evetype_icon_url(order.eve_type_id),
+            "pip_url": evetype_pip_url(order.eve_type.meta_group_id_raw),
+            "quantity": order.quantity,
+            "delivery_system_id": order.deliverysystem_id,
+            "delivery_system_name": order.deliverysystem.name,
+            "paid": str(order.paid),
+            "totalcost": str(order.totalcost),
+            "deposit": str(order.deposit),
+            "discount_amount": str(order.discount_amount),
+            "discount_label": discount_label,
+            "status": order.status,
+            "status_display": str(order.get_status_display()),
+            "estimated_delivery_date": order.estimated_delivery_date,
+            "notes": order.notes if include_admin_active else "",
+            "cart_session_id": order.cart_session_id,
+        }
+        if include_admin_active:
+            row["urls"] = {
+                "status": reverse("georgeforge:order_update_status", args=[order.id]),
+                "paid": reverse("georgeforge:order_update_paid", args=[order.id]),
+                "system": reverse("georgeforge:order_update_system", args=[order.id]),
+                "estimated_date": reverse(
+                    "georgeforge:order_update_estimated_date", args=[order.id]
+                ),
+            }
+        data.append(row)
+
+    return JsonResponse(
+        {
+            "draw": draw,
+            "recordsTotal": records_total,
+            "recordsFiltered": records_filtered,
+            "data": data,
+        }
+    )
 
 
 @login_required
@@ -834,25 +1060,27 @@ def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
     try:
         order = Order.objects.get(id=order_id)
     except Order.DoesNotExist:
-        return JsonResponse({"success": False, "error": "Order not found"}, status=404)
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
 
     try:
         status = int(request.POST.get("value"))
     except (ValueError, TypeError):
         return JsonResponse(
-            {"success": False, "error": "Invalid status value"}, status=400
+            {"success": False, "error": str(_("Invalid status value"))}, status=400
         )
 
     if status not in dict(Order.OrderStatus.choices).keys():
         return JsonResponse(
-            {"success": False, "error": "Not a valid status"}, status=400
+            {"success": False, "error": str(_("Not a valid status"))}, status=400
         )
 
     old_status = order.status
     order.status = status
     order.save()
     updated_orders = [
-        {"pk": order.pk, "status": status, "display": order.get_status_display()}
+        {"pk": order.pk, "status": status, "display": str(order.get_status_display())}
     ]
 
     if order.status != old_status:
@@ -871,7 +1099,7 @@ def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
                     {
                         "pk": linked_order.pk,
                         "status": linked_order.status,
-                        "display": linked_order.get_status_display(),
+                        "display": str(linked_order.get_status_display()),
                     }
                 )
             send_statusupdate_dm(order)
@@ -895,7 +1123,7 @@ def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
             "success": True,
             "pk": order_id,
             "newValue": status,
-            "display": order.get_status_display(),
+            "display": str(order.get_status_display()),
             "updatedOrders": updated_orders,
         }
     )
@@ -915,18 +1143,27 @@ def order_update_paid(request: WSGIRequest, order_id: int) -> JsonResponse:
     try:
         order = Order.objects.get(id=order_id)
     except Order.DoesNotExist:
-        return JsonResponse({"success": False, "error": "Order not found"}, status=404)
-
-    try:
-        paid = float(request.POST.get("value").strip(","))
-    except (ValueError, TypeError, AttributeError):
         return JsonResponse(
-            {"success": False, "error": "Invalid paid amount"}, status=400
+            {"success": False, "error": str(_("Order not found"))}, status=404
         )
 
-    if paid < 0.00:
+    raw_value = request.POST.get("value")
+    try:
+        paid = Decimal(raw_value.replace(",", "").strip())
+    except (InvalidOperation, AttributeError, TypeError):
         return JsonResponse(
-            {"success": False, "error": "Negative payment not allowed"}, status=400
+            {"success": False, "error": str(_("Invalid paid amount"))}, status=400
+        )
+
+    if not paid.is_finite():
+        return JsonResponse(
+            {"success": False, "error": str(_("Invalid paid amount"))}, status=400
+        )
+
+    if paid < Decimal("0"):
+        return JsonResponse(
+            {"success": False, "error": str(_("Negative payment not allowed"))},
+            status=400,
         )
 
     order.paid = paid
@@ -934,7 +1171,16 @@ def order_update_paid(request: WSGIRequest, order_id: int) -> JsonResponse:
 
     logger.info(f"Updated order {order_id} paid amount to {paid} by {request.user}")
 
-    return JsonResponse({"success": True, "pk": order_id, "newValue": paid})
+    return JsonResponse(
+        {
+            "success": True,
+            "pk": order_id,
+            "newValue": str(order.paid),
+            "paid": str(order.paid),
+            "totalcost": str(order.totalcost),
+            "deposit": str(order.deposit),
+        }
+    )
 
 
 @login_required
@@ -951,16 +1197,20 @@ def order_update_quantity(request: WSGIRequest, order_id: int) -> JsonResponse:
     try:
         order = Order.objects.get(id=order_id)
     except Order.DoesNotExist:
-        return JsonResponse({"success": False, "error": "Order not found"}, status=404)
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
 
     try:
         quantity = int(request.POST.get("value"))
     except (ValueError, TypeError):
-        return JsonResponse({"success": False, "error": "Invalid quantity"}, status=400)
+        return JsonResponse(
+            {"success": False, "error": str(_("Invalid quantity"))}, status=400
+        )
 
     if quantity < 1:
         return JsonResponse(
-            {"success": False, "error": "Minimum quantity is 1"}, status=400
+            {"success": False, "error": str(_("Minimum quantity is 1"))}, status=400
         )
 
     order.quantity = quantity
@@ -988,13 +1238,15 @@ def order_update_system(request: WSGIRequest, order_id: int) -> JsonResponse:
     try:
         order = Order.objects.get(id=order_id)
     except Order.DoesNotExist:
-        return JsonResponse({"success": False, "error": "Order not found"}, status=404)
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
 
     try:
         system_id = int(request.POST.get("value"))
     except (ValueError, TypeError):
         return JsonResponse(
-            {"success": False, "error": "Invalid system ID"}, status=400
+            {"success": False, "error": str(_("Invalid system ID"))}, status=400
         )
 
     try:
@@ -1005,7 +1257,7 @@ def order_update_system(request: WSGIRequest, order_id: int) -> JsonResponse:
         )
     except DeliverySystem.DoesNotExist:
         return JsonResponse(
-            {"success": False, "error": "Invalid or disabled delivery system"},
+            {"success": False, "error": str(_("Invalid or disabled delivery system"))},
             status=400,
         )
 
@@ -1040,7 +1292,9 @@ def order_update_estimated_date(request: WSGIRequest, order_id: int) -> JsonResp
     try:
         order = Order.objects.get(id=order_id)
     except Order.DoesNotExist:
-        return JsonResponse({"success": False, "error": "Order not found"}, status=404)
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
 
     date_value = request.POST.get("value")
 
@@ -1202,7 +1456,7 @@ def export_offers(request: WSGIRequest) -> HttpResponse:
 @login_required
 @permission_required("georgeforge.manage_store")
 def admin_create_tasks(request):
-    schedule_invoice_status, _ = CrontabSchedule.objects.get_or_create(
+    schedule_invoice_status, _created = CrontabSchedule.objects.get_or_create(
         minute="15,30,45",
         hour="*",
         day_of_week="*",
@@ -1219,6 +1473,6 @@ def admin_create_tasks(request):
             "enabled": True,
         },
     )
-    messages.info(request, "Created/Reset Invoice Task to defaults")
+    messages.info(request, _("Created/Reset Invoice Task to defaults"))
 
     return redirect("georgeforge:store")

@@ -372,6 +372,12 @@ class Order(models.Model):
 
     class Meta:
         default_permissions = ()
+        indexes = [
+            models.Index(fields=["status", "-id"], name="gf_order_status_id_idx"),
+            models.Index(
+                fields=["user", "status", "-id"], name="gf_order_user_status_id_idx"
+            ),
+        ]
 
     class OrderStatus(models.IntegerChoices):
         """ """
