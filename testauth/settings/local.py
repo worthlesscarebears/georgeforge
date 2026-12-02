@@ -10,7 +10,7 @@ Test settings
 
 from .base import *
 
-PACKAGE = "georgedorge"
+PACKAGE = "georgeforge"
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/1.10/howto/static-files/
@@ -18,6 +18,33 @@ PACKAGE = "georgedorge"
 STATICFILES_DIRS = [
     f"{PACKAGE}/static",
 ]
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+}
+
+CACHES = {
+    "default": {
+        "BACKEND": "testauth.cache.TestLocMemCache",
+        "LOCATION": "georgeforge-tests",
+    }
+}
+
+SESSION_ENGINE = "django.contrib.sessions.backends.db"
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": ":memory:",
+    },
+}
+
+CSRF_COOKIE_SECURE = False
+SESSION_COOKIE_SECURE = False
 
 SITE_URL = "https://example.com"
 CSRF_TRUSTED_ORIGINS = [SITE_URL]
@@ -62,6 +89,9 @@ NOTIFICATIONS_MAX_PER_USER = 50
 
 # Add any additional apps to this list.
 INSTALLED_APPS += [
+    "eve_sde",
+    "corptools",
+    "invoices",
     PACKAGE,
 ]
 
@@ -92,6 +122,7 @@ APPS_WITH_PUBLIC_VIEWS = []
 ESI_SSO_CLIENT_ID = "dummy"
 ESI_SSO_CLIENT_SECRET = "dummy"
 ESI_SSO_CALLBACK_URL = "http://localhost:8000"
+ESI_USER_CONTACT_EMAIL = "test@example.com"
 
 
 # ------------------------------------------------------------------------------------ #

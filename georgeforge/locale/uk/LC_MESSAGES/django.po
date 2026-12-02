@@ -1,0 +1,824 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-02 00:08-0500\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=4; plural=(n % 1 == 0 && n % 10 == 1 && n % 100 != "
+"11 ? 0 : n % 1 == 0 && n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % "
+"100 > 14) ? 1 : n % 1 == 0 && (n % 10 ==0 || (n % 10 >=5 && n % 10 <=9) || "
+"(n % 100 >=11 && n % 100 <=14 )) ? 2: 3);\n"
+
+#: admin.py:55
+msgid "Applies to"
+msgstr ""
+
+#: admin.py:59
+msgid "All items"
+msgstr ""
+
+#: admin.py:60
+#, python-format
+msgid "%(count)s item"
+msgid_plural "%(count)s items"
+msgstr[0] ""
+msgstr[1] ""
+
+#: forms.py:16
+msgid ""
+"Clear and Insert: removes all current items from the shop before importing, "
+"so the shop exactly matches the CSV."
+msgstr ""
+
+#: forms.py:23
+msgid ""
+"Additive: only adds or updates the items in the CSV. Existing items not "
+"mentioned in the CSV are left unchanged."
+msgstr ""
+
+#: forms.py:30
+msgid "Import Mode"
+msgstr ""
+
+#: forms.py:37
+msgid "CSV Paste"
+msgstr ""
+
+#: forms.py:38 forms.py:42
+msgid "Item Name,Description,Price,Deposit"
+msgstr ""
+
+#: models.py:64 models.py:431
+msgid "EVE Type"
+msgstr ""
+
+#: models.py:70 models.py:192 models.py:449
+#: templates/georgeforge/views/store.html:28
+msgid "Description"
+msgstr ""
+
+#: models.py:76 templates/georgeforge/views/store.html:29
+msgid "Price"
+msgstr ""
+
+#: models.py:79 models.py:404
+msgid "Cost per unit"
+msgstr ""
+
+#: models.py:84 templates/georgeforge/base.html:34
+#: templates/georgeforge/views/checkout.html:165
+#: templates/georgeforge/views/store.html:30
+msgid "Deposit"
+msgstr ""
+
+#: models.py:88
+msgid "Deposit per unit"
+msgstr ""
+
+#: models.py:103
+msgid "Solar System"
+msgstr ""
+
+#: models.py:108
+msgid "Friendly Name"
+msgstr ""
+
+#: models.py:130
+msgid "Percent"
+msgstr ""
+
+#: models.py:131
+msgid "Flat ISK"
+msgstr ""
+
+#: models.py:137
+msgid "Discount type"
+msgstr ""
+
+#: models.py:144
+msgid "Value"
+msgstr ""
+
+#: models.py:147
+msgid "Percentage of the order total, or a flat ISK amount"
+msgstr ""
+
+#: models.py:185
+msgid "Code"
+msgstr ""
+
+#: models.py:188
+msgid "Customers enter this code at checkout"
+msgstr ""
+
+#: models.py:195
+msgid "Internal note, not shown to customers"
+msgstr ""
+
+#: models.py:199
+msgid "Maximum uses"
+msgstr ""
+
+#: models.py:202
+msgid "Leave blank for unlimited uses"
+msgstr ""
+
+#: models.py:206
+msgid "One use per user"
+msgstr ""
+
+#: models.py:211
+msgid "Expires at"
+msgstr ""
+
+#: models.py:214
+msgid "Leave blank for no expiry"
+msgstr ""
+
+#: models.py:217 models.py:340
+msgid "Enabled"
+msgstr ""
+
+#: models.py:221 models.py:331
+msgid "Items"
+msgstr ""
+
+#: models.py:225
+msgid ""
+"Limit this code to these store items only. Leave blank to allow every item."
+msgstr ""
+
+#: models.py:258
+msgid "This code is not active"
+msgstr ""
+
+#: models.py:260
+msgid "This code has expired"
+msgstr ""
+
+#: models.py:262
+msgid "This code has reached its usage limit"
+msgstr ""
+
+#: models.py:264
+msgid "You have already used this code"
+msgstr ""
+
+#: models.py:279
+msgid "Voucher"
+msgstr ""
+
+#: models.py:286
+msgid "User"
+msgstr ""
+
+#: models.py:292
+msgid "Order"
+msgstr ""
+
+#: models.py:299
+msgid "Used at"
+msgstr ""
+
+#: models.py:311
+msgid "Name"
+msgstr ""
+
+#: models.py:315
+msgid "Groups"
+msgstr ""
+
+#: models.py:318
+msgid "Users in any of these groups qualify"
+msgstr ""
+
+#: models.py:323
+msgid "States"
+msgstr ""
+
+#: models.py:326
+msgid "Users in any of these states qualify"
+msgstr ""
+
+#: models.py:335
+msgid ""
+"Limit this discount to these store items only. Leave blank to allow every "
+"item."
+msgstr ""
+
+#: models.py:385
+msgid "Pending"
+msgstr ""
+
+#: models.py:386
+msgid "Awaiting Deposit"
+msgstr ""
+
+#: models.py:387
+msgid "Deposit Recieved"
+msgstr ""
+
+#: models.py:388
+msgid "Building Parts"
+msgstr ""
+
+#: models.py:389
+msgid "Building Hull"
+msgstr ""
+
+#: models.py:390
+msgid "Contract Up"
+msgstr ""
+
+#: models.py:391
+msgid "Delivered"
+msgstr ""
+
+#: models.py:392
+msgid "Rejected"
+msgstr ""
+
+#: models.py:396
+msgid "Purchaser"
+msgstr ""
+
+#: models.py:401
+msgid "Price per unit"
+msgstr ""
+
+#: models.py:408 models.py:411
+msgid "Total Order cost"
+msgstr ""
+
+#: models.py:415 models.py:418
+msgid "Deposit required per unit"
+msgstr ""
+
+#: models.py:422
+msgid "Amount Paid"
+msgstr ""
+
+#: models.py:426
+msgid "Amount paid"
+msgstr ""
+
+#: models.py:437 templates/georgeforge/partials/order_table_header.html:9
+msgid "Quantity"
+msgstr ""
+
+#: models.py:443 templates/georgeforge/partials/order_table_header.html:17
+#: templates/georgeforge/views/checkout.html:133
+msgid "Notes"
+msgstr ""
+
+#: models.py:456 templates/georgeforge/partials/order_table_header.html:10
+msgid "Delivery System"
+msgstr ""
+
+#: models.py:460 templates/georgeforge/base.html:38
+#: templates/georgeforge/partials/order_table_header.html:12
+#: templates/georgeforge/views/all_orders.html:8
+#: templates/georgeforge/views/all_orders.html:32
+#: templates/georgeforge/views/my_orders.html:14
+#: templates/georgeforge/views/my_orders.html:38
+msgid "Status"
+msgstr ""
+
+#: models.py:463
+msgid "Cart Session ID"
+msgstr ""
+
+#: models.py:469
+msgid "Estimated Delivery Date"
+msgstr ""
+
+#: models.py:472
+msgid "Estimated date when the order will be delivered"
+msgstr ""
+
+#: models.py:477 templates/georgeforge/views/checkout.html:74
+msgid "Voucher code"
+msgstr ""
+
+#: models.py:486
+msgid "Affiliation discount"
+msgstr ""
+
+#: models.py:494
+msgid "Discount amount"
+msgstr ""
+
+#: models.py:498
+msgid "ISK deducted from total cost by the applied discount"
+msgstr ""
+
+#: models.py:502
+msgid "Original price"
+msgstr ""
+
+#: models.py:507
+msgid "Line total before discount, if any"
+msgstr ""
+
+#: templates/georgeforge/base.html:6 templates/georgeforge/base.html:9
+msgid "George Forge"
+msgstr ""
+
+#: templates/georgeforge/base.html:25
+msgid "Item not found"
+msgstr ""
+
+#: templates/georgeforge/base.html:26
+#, python-format
+msgid "Added %%(quantity)sx %%(name)s to cart"
+msgstr ""
+
+#: templates/georgeforge/base.html:27
+#, python-format
+msgid "Removed %%(name)s from cart"
+msgstr ""
+
+#: templates/georgeforge/base.html:28
+msgid "Quantity must be at least 1"
+msgstr ""
+
+#: templates/georgeforge/base.html:29 templates/georgeforge/views/store.html:89
+#: views.py:371
+msgid "Your cart is empty"
+msgstr ""
+
+#: templates/georgeforge/base.html:30
+msgid "Please select a delivery location"
+msgstr ""
+
+#: templates/georgeforge/base.html:31
+msgid "/ unit"
+msgstr ""
+
+#: templates/georgeforge/base.html:32
+msgid "deposit"
+msgstr ""
+
+#: templates/georgeforge/base.html:33 templatetags/georgeforge_extras.py:52
+msgid "Item Icon"
+msgstr ""
+
+#: templates/georgeforge/base.html:35
+msgid "Deposit due"
+msgstr ""
+
+#: templates/georgeforge/base.html:36
+#: templates/georgeforge/views/checkout.html:21
+#: templates/georgeforge/views/checkout.html:51
+#: templates/georgeforge/views/checkout.html:153
+msgid "Discount"
+msgstr ""
+
+#: templates/georgeforge/base.html:37
+#: templates/georgeforge/views/all_orders.html:10
+#: templates/georgeforge/views/all_orders.html:34
+#: templates/georgeforge/views/my_orders.html:16
+#: templates/georgeforge/views/my_orders.html:40
+msgid "All statuses"
+msgstr ""
+
+#: templates/georgeforge/base.html:39
+msgid "Delivery system updated successfully"
+msgstr ""
+
+#: templates/georgeforge/base.html:40
+msgid "Delivery system is required"
+msgstr ""
+
+#: templates/georgeforge/base.html:41
+msgid "Status updated successfully"
+msgstr ""
+
+#: templates/georgeforge/base.html:42
+msgid "Status is required"
+msgstr ""
+
+#: templates/georgeforge/base.html:43
+msgid "Payment updated successfully"
+msgstr ""
+
+#: templates/georgeforge/base.html:44
+msgid "Valid payment amount is required"
+msgstr ""
+
+#: templates/georgeforge/base.html:45 views.py:1165
+msgid "Negative payment not allowed"
+msgstr ""
+
+#: templates/georgeforge/base.html:46
+msgid "Estimated delivery date updated successfully"
+msgstr ""
+
+#: templates/georgeforge/base.html:47
+msgid "Failed to update order"
+msgstr ""
+
+#: templates/georgeforge/base.html:48
+msgid "Save"
+msgstr ""
+
+#: templates/georgeforge/base.html:49
+msgid "Cancel"
+msgstr ""
+
+#: templates/georgeforge/base.html:50
+msgid "Edit"
+msgstr ""
+
+#: templates/georgeforge/base.html:51
+msgid "e.g. 2026-05-01"
+msgstr ""
+
+#: templates/georgeforge/partials/discord_notice.html:5
+msgid "Heads up!"
+msgstr ""
+
+#: templates/georgeforge/partials/discord_notice.html:6
+msgid "Link your Discord account on the"
+msgstr ""
+
+#: templates/georgeforge/partials/discord_notice.html:7
+msgid "services page"
+msgstr ""
+
+#: templates/georgeforge/partials/discord_notice.html:8
+msgid "to receive order updates."
+msgstr ""
+
+#: templates/georgeforge/partials/order_table_header.html:4
+msgid "Order ID"
+msgstr ""
+
+#: templates/georgeforge/partials/order_table_header.html:6
+msgid "Character"
+msgstr ""
+
+#: templates/georgeforge/partials/order_table_header.html:8
+#: templates/georgeforge/views/checkout.html:17
+#: templates/georgeforge/views/store.html:27
+msgid "Item"
+msgstr ""
+
+#: templates/georgeforge/partials/order_table_header.html:11
+msgid "Paid"
+msgstr ""
+
+#: templates/georgeforge/partials/order_table_header.html:14
+msgid "Est. Delivery"
+msgstr ""
+
+#: templates/georgeforge/partials/top-menu.html:5
+msgid "Store"
+msgstr ""
+
+#: templates/georgeforge/partials/top-menu.html:9
+msgid "My Orders"
+msgstr ""
+
+#: templates/georgeforge/partials/top-menu.html:14
+msgid "Manage Orders"
+msgstr ""
+
+#: templates/georgeforge/partials/top-menu.html:18
+msgid "Bulk Item Import"
+msgstr ""
+
+#: templates/georgeforge/views/all_orders.html:6
+#: templates/georgeforge/views/my_orders.html:12
+msgid "In Progress Orders"
+msgstr ""
+
+#: templates/georgeforge/views/all_orders.html:30
+#: templates/georgeforge/views/my_orders.html:36
+msgid "Completed Orders"
+msgstr ""
+
+#: templates/georgeforge/views/bulk_import_form.html:10
+msgid "Download CSV"
+msgstr ""
+
+#: templates/georgeforge/views/bulk_import_form.html:19
+msgid "Import"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:10
+msgid "Checkout"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:11
+msgid "Back to store"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:18
+msgid "Qty"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:19
+msgid "Unit Price"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:20
+msgid "Line Total"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:22
+#: templates/georgeforge/views/checkout.html:160
+msgid "Total"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:38
+msgid "n/a"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:59
+msgid "Applied"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:65
+msgid "Remove"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:69
+msgid "Only the eligible items in your cart receive this discount."
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:86
+msgid "Apply"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:90
+msgid "Corp / alliance discount"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:99
+msgid "None"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:111
+msgid "save"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:120
+msgid "Apply selection"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:126
+msgid "Delivery"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:129
+msgid "System"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:137
+msgid "Need to change this? Go back to the store and edit your cart."
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:144
+#: templates/georgeforge/views/store.html:92
+msgid "Summary"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:147
+msgid "Subtotal"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:171
+msgid "Deposits are not discounted, but are never more than the order total."
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:177
+msgid "Manager Options"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:191
+#, python-format
+msgid "Place order under %(manager_character_name)s"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:193
+msgid "Place order under the configured manager account"
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:198
+msgid "With this set the order will go to Corp Spare Stock and skip invoicing."
+msgstr ""
+
+#: templates/georgeforge/views/checkout.html:206
+msgid "Place order"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:14
+msgid "Cart"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:25
+msgid "Group Order"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:26
+msgid "Group Name"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:31
+msgid "Actions"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:72
+msgid "Add"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:84
+msgid "Shopping Cart"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:94
+msgid "Total Items"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:98
+msgid "Total Cost"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:102
+msgid "Total Deposit"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:113
+msgid "Delivery System (for all items)"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:115
+msgid "Select delivery location"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:120
+msgid "Order Notes (for all items)"
+msgstr ""
+
+#: templates/georgeforge/views/store.html:123
+msgid "Go to Checkout"
+msgstr ""
+
+#: views.py:141
+msgid "No items in cart"
+msgstr ""
+
+#: views.py:144
+msgid "Delivery system required"
+msgstr ""
+
+#: views.py:153 views.py:1260
+msgid "Invalid or disabled delivery system"
+msgstr ""
+
+#: views.py:160
+msgid "Minimum quantity 1"
+msgstr ""
+
+#: views.py:168
+#, python-format
+msgid "Item %(id)s not found"
+msgstr ""
+
+#: views.py:219
+msgid "Unknown voucher code"
+msgstr ""
+
+#: views.py:229
+msgid "This code does not apply to any items in your cart"
+msgstr ""
+
+#: views.py:243
+msgid "Unknown discount"
+msgstr ""
+
+#: views.py:247
+msgid "You are not eligible for this discount"
+msgstr ""
+
+#: views.py:255
+msgid "This discount does not apply to any items in your cart"
+msgstr ""
+
+#: views.py:324
+msgid "Manager order character ID is misconfigured"
+msgstr ""
+
+#: views.py:338
+#, python-format
+msgid "Manager order character %(id)s was not found"
+msgstr ""
+
+#: views.py:348
+#, python-format
+msgid "Manager order character %(name)s is not owned by any user"
+msgstr ""
+
+#: views.py:357
+#, python-format
+msgid "The account owning manager order character %(name)s is disabled"
+msgstr ""
+
+#: views.py:657
+msgid "Invalid cart data"
+msgstr ""
+
+#: views.py:750
+msgid "Your order has been placed!"
+msgstr ""
+
+#: views.py:775
+msgid "Invalid JSON"
+msgstr ""
+
+#: views.py:846 views.py:849
+msgid "Permission denied"
+msgstr ""
+
+#: views.py:851
+msgid "Invalid scope"
+msgstr ""
+
+#: views.py:855
+msgid "Invalid bucket"
+msgstr ""
+
+#: views.py:1064 views.py:1147 views.py:1201 views.py:1242 views.py:1296
+msgid "Order not found"
+msgstr ""
+
+#: views.py:1071
+msgid "Invalid status value"
+msgstr ""
+
+#: views.py:1076
+msgid "Not a valid status"
+msgstr ""
+
+#: views.py:1155 views.py:1160
+msgid "Invalid paid amount"
+msgstr ""
+
+#: views.py:1208
+msgid "Invalid quantity"
+msgstr ""
+
+#: views.py:1213
+msgid "Minimum quantity is 1"
+msgstr ""
+
+#: views.py:1249
+msgid "Invalid system ID"
+msgstr ""
+
+#: views.py:1371
+#, python-format
+msgid "%(name)s has invalid price or deposit value"
+msgstr ""
+
+#: views.py:1380
+#, python-format
+msgid "%(name)s price must be greater than zero"
+msgstr ""
+
+#: views.py:1389
+#, python-format
+msgid "%(name)s deposit cannot be negative"
+msgstr ""
+
+#: views.py:1406
+#, python-format
+msgid "%(name)s does not exist and was not added"
+msgstr ""
+
+#: views.py:1413
+#, python-format
+msgid "%(name)s had a validation error: %(error)s"
+msgstr ""
+
+#: views.py:1424
+#, python-format
+msgid "Imported %(n)s item%(plural)s"
+msgstr ""
+
+#: views.py:1476
+msgid "Created/Reset Invoice Task to defaults"
+msgstr ""

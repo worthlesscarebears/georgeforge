@@ -5,7 +5,7 @@ help:
 	@echo "Makefile for $(appname)"
 
 translationfiles:
-	#cd $(package); \
+	cd $(package); \
 	django-admin makemessages \
 		-l de \
 		-l es \
@@ -20,7 +20,7 @@ translationfiles:
 		--ignore 'build/*'
 
 compile_translationfiles:
-	#cd $(package); \
+	cd $(package); \
 	django-admin compilemessages \
 		-l de \
 		-l es \

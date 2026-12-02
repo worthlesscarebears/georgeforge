@@ -2,6 +2,8 @@
 
 # Django
 from django.contrib import admin
+from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
 
 # George Forge
 from georgeforge.models import (
@@ -50,12 +52,12 @@ class DeliverySystemAdmin(ManageStoreAdmin):
 class ItemScopeAdminMixin:
     """Shared "Applies to" column for item-scoped discounts"""
 
-    @admin.display(description="Applies to")
+    @admin.display(description=_("Applies to"))
     def scope(self, obj):
         count = obj.items.count()
         if not count:
-            return "All items"
-        return f"{count} item(s)"
+            return _("All items")
+        return ngettext("%(count)s item", "%(count)s items", count) % {"count": count}
 
 
 class VoucherRedemptionInline(admin.TabularInline):

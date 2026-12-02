@@ -1,0 +1,940 @@
+"""Tests for server-side DataTables 2 orders API, inline order updates, icons, and i18n."""
+
+# Standard Library
+import json
+import re
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+
+# Django
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils.translation import override
+
+# Alliance Auth
+from allianceauth.tests.auth_utils import AuthUtils
+
+# Alliance Auth (External Libs)
+from eve_sde.models import ItemCategory, ItemGroup, ItemType, SolarSystem
+
+# George Forge
+from georgeforge.models import DeliverySystem, ForSale, Order
+from georgeforge.templatetags.georgeforge_extras import (
+    evetype_icon,
+    evetype_icon_url,
+    evetype_pip_url,
+)
+from georgeforge.views import CHECKOUT_SESSION_KEY
+
+
+def _create_base_fixtures():
+    """Create shared EVE SDE items, systems, delivery systems, and users."""
+    category = ItemCategory.objects.create(id=6, name="Ship")
+    group_cruiser = ItemGroup.objects.create(
+        id=26, name="Cruiser", category=category, published=1
+    )
+    group_frigate = ItemGroup.objects.create(
+        id=25, name="Frigate", category=category, published=1
+    )
+
+    type_caracal = ItemType.objects.create(
+        id=621,
+        name="Caracal",
+        group=group_cruiser,
+        published=1,
+        meta_group_id_raw=1,
+    )
+    type_cerberus = ItemType.objects.create(
+        id=11993,
+        name="Cerberus",
+        group=group_cruiser,
+        published=1,
+        meta_group_id_raw=2,
+    )
+    type_rifter = ItemType.objects.create(
+        id=587,
+        name="Rifter",
+        group=group_frigate,
+        published=1,
+        meta_group_id_raw=None,
+    )
+
+    sys_jita = SolarSystem.objects.create(id=30000142, name="Jita")
+    sys_amarr = SolarSystem.objects.create(id=30002187, name="Amarr")
+    sys_dodixie = SolarSystem.objects.create(id=30002659, name="Dodixie")
+
+    ds_jita = DeliverySystem.objects.create(
+        system=sys_jita, friendly_name="4-4 Hub", enabled=True
+    )
+    ds_amarr = DeliverySystem.objects.create(
+        system=sys_amarr, friendly_name="Emperor Family", enabled=True
+    )
+    ds_dodixie = DeliverySystem.objects.create(
+        system=sys_dodixie, friendly_name="Disabled Hub", enabled=False
+    )
+
+    buyer = AuthUtils.create_user("buyer_user", disconnect_signals=True)
+    AuthUtils.add_main_character_2(
+        buyer,
+        "Pilot Alpha",
+        1001,
+        corp_id=2001,
+        corp_name="Test Corp",
+        disconnect_signals=True,
+    )
+    AuthUtils.add_permission_to_user_by_name("georgeforge.place_order", buyer)
+
+    other_buyer = AuthUtils.create_user("other_buyer", disconnect_signals=True)
+    AuthUtils.add_main_character_2(
+        other_buyer,
+        "Pilot Bravo",
+        1002,
+        corp_id=2001,
+        corp_name="Test Corp",
+        disconnect_signals=True,
+    )
+    AuthUtils.add_permission_to_user_by_name("georgeforge.place_order", other_buyer)
+
+    no_char_buyer = AuthUtils.create_user("no_main_char_user", disconnect_signals=True)
+    AuthUtils.add_permission_to_user_by_name("georgeforge.place_order", no_char_buyer)
+
+    manager = AuthUtils.create_user("manager_user", disconnect_signals=True)
+    AuthUtils.add_main_character_2(
+        manager,
+        "Manager Prime",
+        1003,
+        corp_id=2001,
+        corp_name="Test Corp",
+        disconnect_signals=True,
+    )
+    AuthUtils.add_permission_to_user_by_name("georgeforge.place_order", manager)
+    AuthUtils.add_permission_to_user_by_name("georgeforge.manage_store", manager)
+
+    unprivileged = AuthUtils.create_user("no_perm_user", disconnect_signals=True)
+    AuthUtils.add_main_character_2(
+        unprivileged,
+        "Pilot Unpriv",
+        1004,
+        corp_id=2001,
+        corp_name="Test Corp",
+        disconnect_signals=True,
+    )
+
+    return {
+        "types": {
+            "caracal": type_caracal,
+            "cerberus": type_cerberus,
+            "rifter": type_rifter,
+        },
+        "systems": {
+            "jita": sys_jita,
+            "amarr": sys_amarr,
+            "dodixie": sys_dodixie,
+        },
+        "delivery_systems": {
+            "jita": ds_jita,
+            "amarr": ds_amarr,
+            "dodixie": ds_dodixie,
+        },
+        "users": {
+            "buyer": buyer,
+            "other_buyer": other_buyer,
+            "no_char_buyer": no_char_buyer,
+            "manager": manager,
+            "unprivileged": unprivileged,
+        },
+    }
+
+
+class OrdersDataApiTests(TestCase):
+    """Tests for the server-side DataTables 2 orders_data JSON endpoint."""
+
+    @classmethod
+    def setUpTestData(cls):
+        fixtures = _create_base_fixtures()
+        cls.types = fixtures["types"]
+        cls.systems = fixtures["systems"]
+        cls.delivery_systems = fixtures["delivery_systems"]
+        cls.users = fixtures["users"]
+        cls.url = reverse("georgeforge:orders_data")
+
+        cls.order_buyer_pending = Order.objects.create(
+            user=cls.users["buyer"],
+            price=Decimal("10000000.00"),
+            totalcost=Decimal("20000000.00"),
+            deposit=Decimal("5000000.00"),
+            paid=Decimal("1000000.00"),
+            eve_type=cls.types["caracal"],
+            quantity=2,
+            notes="Urgent fleet hull",
+            deliverysystem=cls.systems["jita"],
+            status=Order.OrderStatus.PENDING,
+            cart_session_id="sess-1",
+            estimated_delivery_date="2026-06-01",
+        )
+        cls.order_buyer_building = Order.objects.create(
+            user=cls.users["buyer"],
+            price=Decimal("200000000.00"),
+            totalcost=Decimal("200000000.00"),
+            deposit=Decimal("50000000.00"),
+            paid=Decimal("50000000.00"),
+            eve_type=cls.types["cerberus"],
+            quantity=1,
+            notes="Fitted doctrine ship",
+            deliverysystem=cls.systems["amarr"],
+            status=Order.OrderStatus.BUILDING_HULL,
+            cart_session_id="sess-2",
+            estimated_delivery_date="2026-06-15",
+        )
+        cls.order_buyer_delivered = Order.objects.create(
+            user=cls.users["buyer"],
+            price=Decimal("500000.00"),
+            totalcost=Decimal("2500000.00"),
+            deposit=Decimal("0.00"),
+            paid=Decimal("2500000.00"),
+            eve_type=cls.types["rifter"],
+            quantity=5,
+            notes="Done deal",
+            deliverysystem=cls.systems["jita"],
+            status=Order.OrderStatus.DELIVERED,
+            cart_session_id="sess-3",
+            estimated_delivery_date="2026-05-01",
+        )
+        cls.order_other_active = Order.objects.create(
+            user=cls.users["other_buyer"],
+            price=Decimal("15000000.00"),
+            totalcost=Decimal("45000000.00"),
+            deposit=Decimal("10000000.00"),
+            paid=Decimal("5000000.00"),
+            eve_type=cls.types["caracal"],
+            quantity=3,
+            notes="Special secret note xyz",
+            deliverysystem=cls.systems["amarr"],
+            status=Order.OrderStatus.BUILDING_PARTS,
+            cart_session_id="sess-4",
+            estimated_delivery_date="",
+        )
+        cls.order_other_rejected = Order.objects.create(
+            user=cls.users["other_buyer"],
+            price=Decimal("15000000.00"),
+            totalcost=Decimal("15000000.00"),
+            deposit=Decimal("0.00"),
+            paid=Decimal("0.00"),
+            eve_type=cls.types["rifter"],
+            quantity=1,
+            notes="Cancelled order",
+            deliverysystem=cls.systems["jita"],
+            status=Order.OrderStatus.REJECTED,
+            cart_session_id="sess-5",
+            estimated_delivery_date="",
+        )
+        cls.order_no_char = Order.objects.create(
+            user=cls.users["no_char_buyer"],
+            price=Decimal("1000000.00"),
+            totalcost=Decimal("4000000.00"),
+            deposit=Decimal("0.00"),
+            paid=Decimal("0.00"),
+            eve_type=cls.types["rifter"],
+            quantity=4,
+            notes="No main character order",
+            deliverysystem=cls.systems["jita"],
+            status=Order.OrderStatus.AWAITING_DEPOSIT,
+            cart_session_id="sess-6",
+            estimated_delivery_date="",
+        )
+
+    def test_unauthenticated_redirected(self):
+        response = self.client.get(self.url, {"scope": "mine", "bucket": "active"})
+        self.assertEqual(response.status_code, 302)
+
+    def test_permissions_enforced(self):
+        self.client.force_login(self.users["unprivileged"])
+        resp_mine = self.client.get(self.url, {"scope": "mine", "bucket": "active"})
+        self.assertEqual(resp_mine.status_code, 403)
+
+        self.client.force_login(self.users["buyer"])
+        resp_all = self.client.get(self.url, {"scope": "all", "bucket": "active"})
+        self.assertEqual(resp_all.status_code, 403)
+
+    def test_invalid_scope_or_bucket_returns_400(self):
+        self.client.force_login(self.users["manager"])
+        self.assertEqual(
+            self.client.get(
+                self.url, {"scope": "invalid", "bucket": "active"}
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.get(
+                self.url, {"scope": "all", "bucket": "invalid"}
+            ).status_code,
+            400,
+        )
+
+    def test_scope_mine_only_returns_requesting_users_orders(self):
+        self.client.force_login(self.users["buyer"])
+        response = self.client.get(self.url, {"scope": "mine", "bucket": "active"})
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        returned_ids = {row["id"] for row in payload["data"]}
+        self.assertEqual(
+            returned_ids,
+            {self.order_buyer_pending.id, self.order_buyer_building.id},
+        )
+        self.assertNotIn(self.order_other_active.id, returned_ids)
+        self.assertNotIn(self.order_no_char.id, returned_ids)
+
+    def test_bucket_active_and_completed_filtering(self):
+        self.client.force_login(self.users["manager"])
+
+        active_resp = self.client.get(self.url, {"scope": "all", "bucket": "active"})
+        self.assertEqual(active_resp.status_code, 200)
+        active_data = active_resp.json()["data"]
+        self.assertTrue(len(active_data) > 0)
+        for row in active_data:
+            self.assertLess(row["status"], Order.OrderStatus.DELIVERED)
+
+        completed_resp = self.client.get(
+            self.url, {"scope": "all", "bucket": "completed"}
+        )
+        self.assertEqual(completed_resp.status_code, 200)
+        completed_data = completed_resp.json()["data"]
+        self.assertEqual(
+            {row["id"] for row in completed_data},
+            {self.order_buyer_delivered.id, self.order_other_rejected.id},
+        )
+        for row in completed_data:
+            self.assertGreaterEqual(row["status"], Order.OrderStatus.DELIVERED)
+
+    def test_pagination_and_length_clamping(self):
+        self.client.force_login(self.users["manager"])
+
+        # There are 4 active orders total in setUpTestData.
+        resp_page1 = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "active", "draw": 3, "start": 0, "length": 2},
+        )
+        p1 = resp_page1.json()
+        self.assertEqual(p1["draw"], 3)
+        self.assertEqual(p1["recordsTotal"], 4)
+        self.assertEqual(p1["recordsFiltered"], 4)
+        self.assertEqual(len(p1["data"]), 2)
+
+        resp_page2 = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "active", "start": 2, "length": 2},
+        )
+        p2 = resp_page2.json()
+        self.assertEqual(len(p2["data"]), 2)
+        self.assertEqual(
+            {r["id"] for r in p1["data"]}.intersection({r["id"] for r in p2["data"]}),
+            set(),
+        )
+
+        # Clamping: length=-1 and length=0 clamp to 1; length=500 clamps to 100.
+        resp_neg = self.client.get(
+            self.url, {"scope": "all", "bucket": "active", "start": 0, "length": -1}
+        )
+        self.assertEqual(len(resp_neg.json()["data"]), 1)
+
+        resp_zero = self.client.get(
+            self.url, {"scope": "all", "bucket": "active", "start": 0, "length": 0}
+        )
+        self.assertEqual(len(resp_zero.json()["data"]), 1)
+
+        # Create 105 extra orders to verify length=500 clamps to 100.
+        extra_orders = [
+            Order(
+                user=self.users["buyer"],
+                price=Decimal("100.00"),
+                totalcost=Decimal("100.00"),
+                deposit=Decimal("0.00"),
+                paid=Decimal("0.00"),
+                eve_type=self.types["rifter"],
+                quantity=1,
+                deliverysystem=self.systems["jita"],
+                status=Order.OrderStatus.PENDING,
+                cart_session_id=f"bulk-{i}",
+            )
+            for i in range(105)
+        ]
+        Order.objects.bulk_create(extra_orders)
+
+        resp_big = self.client.get(
+            self.url, {"scope": "all", "bucket": "active", "start": 0, "length": 500}
+        )
+        big_payload = resp_big.json()
+        self.assertEqual(big_payload["recordsTotal"], 109)
+        self.assertEqual(len(big_payload["data"]), 100)
+
+        # Filtered vs total counts differ when filtering.
+        resp_filtered = self.client.get(
+            self.url,
+            {
+                "scope": "all",
+                "bucket": "active",
+                "search[value]": "Cerberus",
+            },
+        )
+        filtered_payload = resp_filtered.json()
+        self.assertEqual(filtered_payload["recordsTotal"], 109)
+        self.assertEqual(filtered_payload["recordsFiltered"], 1)
+
+    def test_sorting_columns_and_default_order(self):
+        self.client.force_login(self.users["manager"])
+
+        # Default sort is newest-first (-id).
+        default_ids = [
+            row["id"]
+            for row in self.client.get(
+                self.url, {"scope": "all", "bucket": "active"}
+            ).json()["data"]
+        ]
+        self.assertEqual(default_ids, sorted(default_ids, reverse=True))
+
+        sort_cases = [
+            ("id", lambda r: r["id"]),
+            ("quantity", lambda r: r["quantity"]),
+            ("paid", lambda r: Decimal(r["paid"])),
+            ("eve_type_name", lambda r: r["eve_type_name"]),
+            ("delivery_system_name", lambda r: r["delivery_system_name"]),
+        ]
+        for col_name, key_fn in sort_cases:
+            for direction, is_desc in (("asc", False), ("desc", True)):
+                resp = self.client.get(
+                    self.url,
+                    {
+                        "scope": "all",
+                        "bucket": "active",
+                        "columns[0][data]": col_name,
+                        "order[0][column]": "0",
+                        "order[0][dir]": direction,
+                    },
+                )
+                self.assertEqual(resp.status_code, 200)
+                values = [key_fn(row) for row in resp.json()["data"]]
+                self.assertEqual(
+                    values,
+                    sorted(values, reverse=is_desc),
+                    f"Sort failed for {col_name} {direction}",
+                )
+
+    def test_global_search(self):
+        self.client.force_login(self.users["manager"])
+
+        # Search by Order ID (use an explicit ID not present in dates/names)
+        order_unique_id = Order.objects.create(
+            id=98765,
+            user=self.users["buyer"],
+            price=Decimal("1000.00"),
+            totalcost=Decimal("1000.00"),
+            deposit=Decimal("0.00"),
+            paid=Decimal("0.00"),
+            eve_type=self.types["rifter"],
+            quantity=1,
+            deliverysystem=self.systems["jita"],
+            status=Order.OrderStatus.AWAITING_FINAL_PAYMENT,
+            cart_session_id="sess-unique-id",
+            estimated_delivery_date="",
+        )
+        resp_id = self.client.get(
+            self.url,
+            {
+                "scope": "all",
+                "bucket": "active",
+                "search[value]": str(order_unique_id.id),
+            },
+        )
+        self.assertEqual(
+            [r["id"] for r in resp_id.json()["data"]],
+            [order_unique_id.id],
+        )
+
+        # Search by item name
+        resp_item = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "active", "search[value]": "Cerberus"},
+        )
+        self.assertEqual(
+            [r["id"] for r in resp_item.json()["data"]],
+            [self.order_buyer_building.id],
+        )
+
+        # Search by delivery system
+        resp_sys = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "active", "search[value]": "Amarr"},
+        )
+        self.assertEqual(
+            {r["id"] for r in resp_sys.json()["data"]},
+            {self.order_buyer_building.id, self.order_other_active.id},
+        )
+
+        # Search by character name (scope=all)
+        resp_char = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "active", "search[value]": "Pilot Bravo"},
+        )
+        self.assertEqual(
+            [r["id"] for r in resp_char.json()["data"]],
+            [self.order_other_active.id],
+        )
+
+        # Search by notes (scope=all&bucket=active)
+        resp_notes = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "active", "search[value]": "secret note xyz"},
+        )
+        self.assertEqual(
+            [r["id"] for r in resp_notes.json()["data"]],
+            [self.order_other_active.id],
+        )
+
+        # Search by status label ("Pending" and "Building")
+        resp_pending = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "active", "search[value]": "Pending"},
+        )
+        self.assertEqual(
+            [r["id"] for r in resp_pending.json()["data"]],
+            [self.order_buyer_pending.id],
+        )
+
+        resp_building = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "active", "search[value]": "Building"},
+        )
+        self.assertEqual(
+            {r["id"] for r in resp_building.json()["data"]},
+            {self.order_buyer_building.id, self.order_other_active.id},
+        )
+
+    def test_status_filter_parameter(self):
+        self.client.force_login(self.users["manager"])
+
+        resp = self.client.get(
+            self.url,
+            {
+                "scope": "all",
+                "bucket": "active",
+                "status_filter": str(Order.OrderStatus.BUILDING_HULL),
+            },
+        )
+        payload = resp.json()
+        self.assertEqual(payload["recordsFiltered"], 1)
+        self.assertEqual(
+            [r["id"] for r in payload["data"]],
+            [self.order_buyer_building.id],
+        )
+
+        # Blank status_filter is ignored.
+        resp_blank = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "active", "status_filter": "   "},
+        )
+        self.assertEqual(resp_blank.json()["recordsFiltered"], 4)
+
+    def test_fallback_to_username_without_main_character(self):
+        self.client.force_login(self.users["manager"])
+        resp = self.client.get(
+            self.url,
+            {
+                "scope": "all",
+                "bucket": "active",
+                "search[value]": "no_main_char_user",
+            },
+        )
+        rows = resp.json()["data"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], self.order_no_char.id)
+        self.assertEqual(rows[0]["character_name"], "no_main_char_user")
+
+    def test_urls_included_only_on_all_active(self):
+        self.client.force_login(self.users["manager"])
+
+        all_active = self.client.get(
+            self.url, {"scope": "all", "bucket": "active"}
+        ).json()["data"]
+        self.assertTrue(len(all_active) > 0)
+        for row in all_active:
+            self.assertIn("urls", row)
+            self.assertEqual(
+                set(row["urls"].keys()),
+                {"status", "paid", "system", "estimated_date"},
+            )
+
+        all_completed = self.client.get(
+            self.url, {"scope": "all", "bucket": "completed"}
+        ).json()["data"]
+        self.assertTrue(len(all_completed) > 0)
+        for row in all_completed:
+            self.assertNotIn("urls", row)
+
+        self.client.force_login(self.users["buyer"])
+        mine_active = self.client.get(
+            self.url, {"scope": "mine", "bucket": "active"}
+        ).json()["data"]
+        self.assertTrue(len(mine_active) > 0)
+        for row in mine_active:
+            self.assertNotIn("urls", row)
+
+    def test_constant_query_count_no_n_plus_1(self):
+        self.client.force_login(self.users["manager"])
+
+        # Measure query count with 2 active orders.
+        Order.objects.filter(status__lt=Order.OrderStatus.DELIVERED).delete()
+        for i in range(2):
+            Order.objects.create(
+                user=self.users["buyer"],
+                price=Decimal("1000.00"),
+                totalcost=Decimal("1000.00"),
+                deposit=Decimal("0.00"),
+                paid=Decimal("0.00"),
+                eve_type=self.types["cerberus"],
+                quantity=1,
+                deliverysystem=self.systems["jita"],
+                status=Order.OrderStatus.PENDING,
+                cart_session_id=f"n1-small-{i}",
+            )
+
+        with CaptureQueriesContext(connection) as ctx_small:
+            resp_small = self.client.get(
+                self.url, {"scope": "all", "bucket": "active", "length": 25}
+            )
+        self.assertEqual(resp_small.status_code, 200)
+        self.assertEqual(len(resp_small.json()["data"]), 2)
+
+        # Add 13 more orders (15 total) and confirm query count does NOT grow.
+        for i in range(13):
+            Order.objects.create(
+                user=self.users["other_buyer"],
+                price=Decimal("2000.00"),
+                totalcost=Decimal("2000.00"),
+                deposit=Decimal("0.00"),
+                paid=Decimal("0.00"),
+                eve_type=self.types["caracal"],
+                quantity=1,
+                deliverysystem=self.systems["amarr"],
+                status=Order.OrderStatus.BUILDING_PARTS,
+                cart_session_id=f"n1-large-{i}",
+            )
+
+        with CaptureQueriesContext(connection) as ctx_large:
+            resp_large = self.client.get(
+                self.url, {"scope": "all", "bucket": "active", "length": 25}
+            )
+        self.assertEqual(resp_large.status_code, 200)
+        self.assertEqual(len(resp_large.json()["data"]), 15)
+        self.assertEqual(len(ctx_small), len(ctx_large))
+        order_queries_small = [
+            q for q in ctx_small.captured_queries if "georgeforge_order" in q["sql"]
+        ]
+        order_queries_large = [
+            q for q in ctx_large.captured_queries if "georgeforge_order" in q["sql"]
+        ]
+        self.assertEqual(len(order_queries_small), 2)
+        self.assertEqual(len(order_queries_large), 2)
+
+
+class EveTypeIconTests(TestCase):
+    """Tests for evetype_icon template filter and helper functions."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.t1 = ItemType.objects.create(
+            id=621, name="Caracal", published=1, meta_group_id_raw=1
+        )
+        cls.t2 = ItemType.objects.create(
+            id=11993, name="Cerberus", published=1, meta_group_id_raw=2
+        )
+        cls.no_meta = ItemType.objects.create(
+            id=587, name="Rifter", published=1, meta_group_id_raw=None
+        )
+
+    def test_evetype_icon_zero_queries(self):
+        loaded = ItemType.objects.get(pk=self.t2.pk)
+        with self.assertNumQueries(0):
+            html = evetype_icon(loaded, size=32)
+        self.assertIn(evetype_icon_url(self.t2.id), html)
+        self.assertIn('class="pip"', html)
+
+    def test_evetype_icon_pip_rendering(self):
+        self.assertIsNone(evetype_pip_url(None))
+        self.assertIsNone(evetype_pip_url(1))
+        pip_t2 = evetype_pip_url(2)
+        self.assertIsNotNone(pip_t2)
+        self.assertIn("georgeforge/img/2.png", pip_t2)
+
+        html_t2 = evetype_icon(self.t2)
+        self.assertIn(f'src="{pip_t2}"', html_t2)
+
+        html_t1 = evetype_icon(self.t1)
+        self.assertNotIn('class="pip"', html_t1)
+
+        html_none = evetype_icon(self.no_meta)
+        self.assertNotIn('class="pip"', html_none)
+
+
+class OrderUpdateEndpointsTests(TestCase):
+    """Tests for AJAX order inline update endpoints."""
+
+    @classmethod
+    def setUpTestData(cls):
+        fixtures = _create_base_fixtures()
+        cls.types = fixtures["types"]
+        cls.systems = fixtures["systems"]
+        cls.delivery_systems = fixtures["delivery_systems"]
+        cls.users = fixtures["users"]
+
+    def setUp(self):
+        self.client.force_login(self.users["manager"])
+        self.order = Order.objects.create(
+            user=self.users["buyer"],
+            price=Decimal("10000.00"),
+            totalcost=Decimal("20000.00"),
+            deposit=Decimal("5000.00"),
+            paid=Decimal("0.00"),
+            eve_type=self.types["caracal"],
+            quantity=2,
+            deliverysystem=self.systems["jita"],
+            status=Order.OrderStatus.AWAITING_DEPOSIT,
+            cart_session_id="cascade-session-1",
+            estimated_delivery_date="",
+        )
+
+    def test_order_update_paid(self):
+        url = reverse("georgeforge:order_update_paid", args=[self.order.id])
+
+        resp = self.client.post(url, {"value": "1,234.50"})
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertTrue(payload["success"])
+        self.assertEqual(payload["paid"], "1234.50")
+        self.assertEqual(payload["totalcost"], "20000.00")
+        self.assertEqual(payload["deposit"], "5000.00")
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.paid, Decimal("1234.50"))
+
+        # Reject negative and invalid values with 400.
+        for bad_value in ("-10.00", "not-a-number", "NaN", ""):
+            bad_resp = self.client.post(url, {"value": bad_value})
+            self.assertEqual(
+                bad_resp.status_code, 400, f"Expected 400 for {bad_value!r}"
+            )
+
+    def test_order_update_system(self):
+        url = reverse("georgeforge:order_update_system", args=[self.order.id])
+
+        # Valid enabled delivery system
+        resp = self.client.post(url, {"value": str(self.systems["amarr"].id)})
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertTrue(payload["success"])
+        self.assertEqual(payload["display"], "Amarr")
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.deliverysystem_id, self.systems["amarr"].id)
+
+        # Disabled delivery system -> 400
+        resp_disabled = self.client.post(
+            url, {"value": str(self.systems["dodixie"].id)}
+        )
+        self.assertEqual(resp_disabled.status_code, 400)
+
+        # Unknown system ID -> 400
+        resp_unknown = self.client.post(url, {"value": "99999999"})
+        self.assertEqual(resp_unknown.status_code, 400)
+
+    @patch("georgeforge.views.Order.cancel_invoice")
+    @patch("georgeforge.views.send_order_invoice")
+    @patch("georgeforge.views.send_statusupdate_dm")
+    def test_order_update_status_and_deposit_cascade(
+        self, mock_dm, mock_invoice, mock_cancel_invoice
+    ):
+        linked_awaiting = Order.objects.create(
+            user=self.users["buyer"],
+            price=Decimal("5000.00"),
+            totalcost=Decimal("5000.00"),
+            deposit=Decimal("1000.00"),
+            paid=Decimal("0.00"),
+            eve_type=self.types["rifter"],
+            quantity=1,
+            deliverysystem=self.systems["jita"],
+            status=Order.OrderStatus.AWAITING_DEPOSIT,
+            cart_session_id="cascade-session-1",
+        )
+        linked_pending = Order.objects.create(
+            user=self.users["buyer"],
+            price=Decimal("5000.00"),
+            totalcost=Decimal("5000.00"),
+            deposit=Decimal("1000.00"),
+            paid=Decimal("0.00"),
+            eve_type=self.types["cerberus"],
+            quantity=1,
+            deliverysystem=self.systems["jita"],
+            status=Order.OrderStatus.PENDING,
+            cart_session_id="cascade-session-1",
+        )
+        other_session_awaiting = Order.objects.create(
+            user=self.users["buyer"],
+            price=Decimal("5000.00"),
+            totalcost=Decimal("5000.00"),
+            deposit=Decimal("1000.00"),
+            paid=Decimal("0.00"),
+            eve_type=self.types["rifter"],
+            quantity=1,
+            deliverysystem=self.systems["jita"],
+            status=Order.OrderStatus.AWAITING_DEPOSIT,
+            cart_session_id="different-session",
+        )
+
+        url = reverse("georgeforge:order_update_status", args=[self.order.id])
+        resp = self.client.post(url, {"value": str(Order.OrderStatus.DEPOSIT_RECIEVED)})
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertTrue(payload["success"])
+        updated_pks = {entry["pk"] for entry in payload["updatedOrders"]}
+        self.assertEqual(updated_pks, {self.order.pk, linked_awaiting.pk})
+
+        self.order.refresh_from_db()
+        linked_awaiting.refresh_from_db()
+        linked_pending.refresh_from_db()
+        other_session_awaiting.refresh_from_db()
+
+        self.assertEqual(self.order.status, Order.OrderStatus.DEPOSIT_RECIEVED)
+        self.assertEqual(linked_awaiting.status, Order.OrderStatus.DEPOSIT_RECIEVED)
+        self.assertEqual(linked_pending.status, Order.OrderStatus.PENDING)
+        self.assertEqual(
+            other_session_awaiting.status, Order.OrderStatus.AWAITING_DEPOSIT
+        )
+        mock_cancel_invoice.assert_called_once_with(self.order)
+        self.assertEqual(mock_dm.call_count, 2)
+        mock_invoice.assert_not_called()
+
+    @patch("georgeforge.views.send_deliverydateupdate_dm")
+    def test_order_update_estimated_date(self, mock_eta_dm):
+        url = reverse("georgeforge:order_update_estimated_date", args=[self.order.id])
+
+        resp_set = self.client.post(url, {"value": " 2026-07-04 "})
+        self.assertEqual(resp_set.status_code, 200)
+        self.assertEqual(resp_set.json()["newValue"], "2026-07-04")
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.estimated_delivery_date, "2026-07-04")
+        self.assertEqual(mock_eta_dm.call_count, 1)
+
+        resp_clear = self.client.post(url, {"value": "   "})
+        self.assertEqual(resp_clear.status_code, 200)
+        self.assertEqual(resp_clear.json()["newValue"], "")
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.estimated_delivery_date, "")
+        self.assertEqual(mock_eta_dm.call_count, 2)
+
+
+class ViewsTemplatesAndI18nTests(TestCase):
+    """Tests for GeorgeForge views, DataTables 2 templates, and localization (#26)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        fixtures = _create_base_fixtures()
+        cls.types = fixtures["types"]
+        cls.systems = fixtures["systems"]
+        cls.delivery_systems = fixtures["delivery_systems"]
+        cls.users = fixtures["users"]
+        cls.for_sale = ForSale.objects.create(
+            eve_type=cls.types["cerberus"],
+            description="Doctrine heavy assault cruiser",
+            price=Decimal("250000000.00"),
+            deposit=Decimal("50000000.00"),
+        )
+
+    def test_views_return_200(self):
+        self.client.force_login(self.users["manager"])
+
+        for name in (
+            "georgeforge:store",
+            "georgeforge:my_orders",
+            "georgeforge:all_orders",
+            "georgeforge:bulk_import_form",
+        ):
+            resp = self.client.get(reverse(name))
+            self.assertEqual(resp.status_code, 200, f"{name} did not return 200")
+
+        # Checkout requires a valid cart in the session.
+        session = self.client.session
+        session[CHECKOUT_SESSION_KEY] = {
+            "items": [{"for_sale_id": self.for_sale.id, "quantity": 1}],
+            "deliverysystem_id": self.systems["jita"].id,
+            "notes": "Test checkout note",
+            "voucher_code": "",
+            "affiliation_id": None,
+            "on_behalf": False,
+        }
+        session.save()
+
+        resp_checkout = self.client.get(reverse("georgeforge:checkout"))
+        self.assertEqual(resp_checkout.status_code, 200)
+
+    def test_orders_pages_render_datatables_2_without_legacy_assets(self):
+        self.client.force_login(self.users["manager"])
+
+        for name in ("georgeforge:my_orders", "georgeforge:all_orders"):
+            resp = self.client.get(reverse(name))
+            self.assertEqual(resp.status_code, 200)
+            template_names = {t.name for t in resp.templates if t.name}
+            self.assertIn("bundles/datatables-2-js-bs5.html", template_names)
+            self.assertIn("bundles/datatables-2-responsive-js.html", template_names)
+            self.assertIn("bundles/datatables-2-css-bs5.html", template_names)
+            self.assertIn("bundles/datatables-2-responsive-css.html", template_names)
+            self.assertNotIn("bundles/datatables-js-bs5.html", template_names)
+
+            html = resp.content.decode("utf-8")
+            self.assertIn("<tbody></tbody>", html)
+            self.assertIn("data-gf-status-filter", html)
+            self.assertIn("georgeforge/js/orders-table.js", html)
+            self.assertNotIn("x-editable", html)
+            self.assertNotIn("bootstrap-editable", html)
+
+    def test_georgeforge_config_dt_language_url_en_and_de(self):
+        self.client.force_login(self.users["buyer"])
+        url = reverse("georgeforge:my_orders")
+        pattern = re.compile(r'dtLanguageUrl:\s*("[^"]*")')
+
+        with override("en"):
+            resp_en = self.client.get(url, HTTP_ACCEPT_LANGUAGE="en")
+        self.assertEqual(resp_en.status_code, 200)
+        html_en = resp_en.content.decode("utf-8")
+        self.assertIn("window.GEORGEFORGE_CONFIG", html_en)
+        match_en = pattern.search(html_en)
+        self.assertIsNotNone(match_en)
+        self.assertEqual(json.loads(match_en.group(1)), "")
+
+        with override("de"):
+            resp_de = self.client.get(url, HTTP_ACCEPT_LANGUAGE="de")
+        self.assertEqual(resp_de.status_code, 200)
+        html_de = resp_de.content.decode("utf-8")
+        self.assertIn("window.GEORGEFORGE_CONFIG", html_de)
+        match_de = pattern.search(html_de)
+        self.assertIsNotNone(match_de)
+        self.assertTrue(
+            json.loads(match_de.group(1)).endswith("de-DE.json"),
+            f"Unexpected dtLanguageUrl: {match_de.group(1)}",
+        )
+
+    def test_static_js_files_have_no_django_template_tags(self):
+        js_dir = Path(__file__).resolve().parents[1] / "static" / "georgeforge" / "js"
+        js_files = sorted(js_dir.glob("*.js"))
+        self.assertTrue(len(js_files) > 0, "Expected static JS files to exist")
+        for js_file in js_files:
+            content = js_file.read_text(encoding="utf-8")
+            self.assertNotIn(
+                "{{",
+                content,
+                f"Unexpected Django variable tag in {js_file.name}",
+            )
+            self.assertNotIn(
+                "{%",
+                content,
+                f"Unexpected Django block tag in {js_file.name}",
+            )
