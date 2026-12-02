@@ -3,9 +3,21 @@
 
     const CART_KEY = "georgeforge_cart";
 
+    function gf() {
+        return window.georgeforge;
+    }
+
     function getCart() {
-        const cart = localStorage.getItem(CART_KEY);
-        return cart ? JSON.parse(cart) : [];
+        const raw = localStorage.getItem(CART_KEY);
+        if (!raw) {
+            return [];
+        }
+        try {
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (_err) {
+            return [];
+        }
     }
 
     function saveCart(cart) {
@@ -16,6 +28,9 @@
     function updateCounter() {
         const cart = getCart();
         const counter = document.getElementById("cart-counter");
+        if (!counter) {
+            return;
+        }
         const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
 
         if (totalItems > 0) {
@@ -24,41 +39,6 @@
         } else {
             counter.style.display = "none";
         }
-    }
-
-    function showToast(message) {
-        const toastContainer = document.createElement("div");
-        toastContainer.className = "position-fixed bottom-0 end-0 p-3";
-        toastContainer.style.zIndex = "1100";
-
-        const toastElement = document.createElement("div");
-        toastElement.className = "toast show";
-        toastElement.setAttribute("role", "alert");
-        toastElement.setAttribute("aria-live", "assertive");
-        toastElement.setAttribute("aria-atomic", "true");
-
-        const toastBody = document.createElement("div");
-        toastBody.className = "toast-body";
-        toastBody.textContent = message;
-
-        toastElement.appendChild(toastBody);
-        toastContainer.appendChild(toastElement);
-        document.body.appendChild(toastContainer);
-
-        setTimeout(() => {
-            toastContainer.remove();
-        }, 3000);
-    }
-
-    function formatNumber(num) {
-        return parseFloat(num).toLocaleString("en-US", {
-            maximumFractionDigits: 2,
-            minimumFractionDigits: 2,
-        });
-    }
-
-    function formatISK(amount) {
-        return `${formatNumber(amount)} ISK`;
     }
 
     function openCart() {
@@ -77,6 +57,7 @@
     }
 
     function renderCart() {
+        const helpers = gf();
         const cart = getCart();
         const cartItems = document.getElementById("cart-items");
         const cartEmpty = document.getElementById("cart-empty");
@@ -130,10 +111,9 @@
 
             const priceDiv = document.createElement("div");
             priceDiv.className = "small text-muted";
-            priceDiv.textContent = formatISK(item.price) + " / unit";
+            priceDiv.textContent = `${helpers.formatISK(item.price)} ${helpers.t("cartPerUnit")}`;
             if (item.deposit > 0) {
-                priceDiv.textContent +=
-                    " | " + formatISK(item.deposit) + " deposit";
+                priceDiv.textContent += ` | ${helpers.formatISK(item.deposit)} ${helpers.t("cartDeposit")}`;
             }
 
             infoDiv.appendChild(nameHeader);
@@ -184,14 +164,13 @@
 
             const costDiv = document.createElement("div");
             costDiv.className = "fw-bold";
-            costDiv.textContent = formatISK(itemTotalCost);
+            costDiv.textContent = helpers.formatISK(itemTotalCost);
             totalDiv.appendChild(costDiv);
 
             if (item.deposit > 0) {
                 const depositDiv = document.createElement("div");
                 depositDiv.className = "small text-muted";
-                depositDiv.textContent =
-                    "+ " + formatISK(itemTotalDeposit) + " deposit";
+                depositDiv.textContent = `+ ${helpers.formatISK(itemTotalDeposit)} ${helpers.t("cartDeposit")}`;
                 totalDiv.appendChild(depositDiv);
             }
 
@@ -205,48 +184,81 @@
 
         document.getElementById("cart-total-items").textContent = totalItems;
         document.getElementById("cart-total-cost").textContent =
-            formatISK(totalCost);
+            helpers.formatISK(totalCost);
         document.getElementById("cart-total-deposit").textContent =
-            formatISK(totalDeposit);
-
-        attachCartEventListeners();
+            helpers.formatISK(totalDeposit);
     }
 
-    function attachCartEventListeners() {
-        document.querySelectorAll(".remove-from-cart").forEach((btn) => {
-            btn.addEventListener("click", (e) => {
-                const index = parseInt(e.target.dataset.index, 10);
-                removeFromCart(index);
-            });
-        });
+    function resolveStoreRow(btn) {
+        let row = btn.closest("tr.store-item");
+        if (row) {
+            return row;
+        }
 
-        document.querySelectorAll(".decrease-quantity").forEach((btn) => {
-            btn.addEventListener("click", (e) => {
-                const index = parseInt(e.target.dataset.index, 10);
-                updateQuantity(index, -1);
-            });
-        });
+        // DataTables Responsive places collapsed cells in a tr.child immediately after tr.parent
+        const childRow = btn.closest("tr.child");
+        if (childRow) {
+            let prev = childRow.previousElementSibling;
+            while (prev && !prev.classList.contains("store-item")) {
+                prev = prev.previousElementSibling;
+            }
+            if (prev) {
+                return prev;
+            }
+        }
 
-        document.querySelectorAll(".increase-quantity").forEach((btn) => {
-            btn.addEventListener("click", (e) => {
-                const index = parseInt(e.target.dataset.index, 10);
-                updateQuantity(index, 1);
-            });
-        });
+        const forSaleId = btn.dataset.forSaleId;
+        if (forSaleId) {
+            row = document.querySelector(
+                `tr.store-item[data-for-sale-id="${CSS.escape(forSaleId)}"]`,
+            );
+            if (row) {
+                return row;
+            }
+        }
+
+        return null;
     }
 
-    function addToCart(forSaleId, quantity) {
-        const cart = getCart();
-        const storeItem = document.querySelector(
-            `[data-for-sale-id="${forSaleId}"]`,
-        );
+    function resolveQuantityInput(btn, storeRow) {
+        // Prefer the input adjacent to the clicked button (works in both main rows and responsive child rows)
+        const actionContainer = btn.closest("div");
+        if (actionContainer) {
+            const localInput = actionContainer.querySelector(".quantity-input");
+            if (localInput) {
+                return localInput;
+            }
+        }
 
-        if (!storeItem) {
-            showToast("Item not found");
+        if (storeRow) {
+            const rowInput = storeRow.querySelector(".quantity-input");
+            if (rowInput) {
+                return rowInput;
+            }
+        }
+
+        const forSaleId =
+            btn.dataset.forSaleId || (storeRow && storeRow.dataset.forSaleId);
+        return forSaleId
+            ? document.getElementById(`quantity-${forSaleId}`)
+            : null;
+    }
+
+    function addToCart(storeRow, quantity) {
+        const helpers = gf();
+
+        if (!storeRow) {
+            helpers.showToast(helpers.t("cartItemNotFound"), "danger");
             return;
         }
 
-        const forSaleIdNum = parseInt(forSaleId, 10);
+        const forSaleIdNum = parseInt(storeRow.dataset.forSaleId, 10);
+        if (Number.isNaN(forSaleIdNum)) {
+            helpers.showToast(helpers.t("cartItemNotFound"), "danger");
+            return;
+        }
+
+        const cart = getCart();
         const existingItem = cart.find(
             (item) => item.for_sale_id === forSaleIdNum,
         );
@@ -255,34 +267,47 @@
             existingItem.quantity += quantity;
         } else {
             cart.push({
-                for_sale_id: parseInt(forSaleId, 10),
-                eve_type_id: parseInt(storeItem.dataset.eveTypeId, 10),
-                name: storeItem.dataset.eveTypeName,
-                icon: storeItem.dataset.eveTypeIcon,
-                price: parseFloat(storeItem.dataset.price),
-                deposit: parseFloat(storeItem.dataset.deposit),
-                description: storeItem.dataset.description,
+                for_sale_id: forSaleIdNum,
+                eve_type_id: parseInt(storeRow.dataset.eveTypeId, 10),
+                name: storeRow.dataset.eveTypeName,
+                icon: storeRow.dataset.eveTypeIcon,
+                price: parseFloat(storeRow.dataset.price),
+                deposit: parseFloat(storeRow.dataset.deposit),
+                description: storeRow.dataset.description,
                 quantity: quantity,
             });
         }
 
         saveCart(cart);
-        showToast(
-            `Added ${quantity}x ${storeItem.dataset.eveTypeName} to cart`,
+        helpers.showToast(
+            helpers.t("cartAddedItem", {
+                quantity: quantity,
+                name: storeRow.dataset.eveTypeName,
+            }),
+            "success",
         );
     }
 
     function removeFromCart(index) {
+        const helpers = gf();
         const cart = getCart();
         const removed = cart.splice(index, 1)[0];
         saveCart(cart);
         renderCart();
-        showToast(`Removed ${removed.name} from cart`);
+        if (removed) {
+            helpers.showToast(
+                helpers.t("cartRemovedItem", { name: removed.name }),
+                "info",
+            );
+        }
     }
 
     function updateQuantity(index, delta) {
         const cart = getCart();
         const item = cart[index];
+        if (!item) {
+            return;
+        }
 
         item.quantity += delta;
 
@@ -295,11 +320,13 @@
     }
 
     function init() {
+        const helpers = gf();
         updateCounter();
 
         const cartToggle = document.getElementById("cart-toggle");
         const cartClose = document.getElementById("cart-close");
         const cartOverlay = document.getElementById("cart-overlay");
+        const cartItems = document.getElementById("cart-items");
         const checkoutForm = document.getElementById("checkout-form");
 
         if (cartToggle) {
@@ -314,20 +341,47 @@
             cartOverlay.addEventListener("click", closeCart);
         }
 
-        document.querySelectorAll(".add-to-cart").forEach((btn) => {
-            btn.addEventListener("click", (e) => {
-                const forSaleId = e.target.dataset.forSaleId;
-                const quantityInput = document.getElementById(
-                    `quantity-${forSaleId}`,
-                );
-                const quantity = parseInt(quantityInput.value, 10);
+        if (cartItems) {
+            cartItems.addEventListener("click", (e) => {
+                const removeBtn = e.target.closest(".remove-from-cart");
+                if (removeBtn) {
+                    removeFromCart(parseInt(removeBtn.dataset.index, 10));
+                    return;
+                }
 
-                if (quantity >= 1) {
-                    addToCart(forSaleId, quantity);
-                } else {
-                    showToast("Quantity must be at least 1");
+                const decreaseBtn = e.target.closest(".decrease-quantity");
+                if (decreaseBtn) {
+                    updateQuantity(parseInt(decreaseBtn.dataset.index, 10), -1);
+                    return;
+                }
+
+                const increaseBtn = e.target.closest(".increase-quantity");
+                if (increaseBtn) {
+                    updateQuantity(parseInt(increaseBtn.dataset.index, 10), 1);
                 }
             });
+        }
+
+        // Event delegation ensures Add buttons work across pagination, search, sort, and responsive child rows
+        const tableContainer =
+            document.getElementById("table-store") || document;
+        tableContainer.addEventListener("click", (e) => {
+            const btn = e.target.closest(".add-to-cart");
+            if (!btn) {
+                return;
+            }
+
+            const storeRow = resolveStoreRow(btn);
+            const quantityInput = resolveQuantityInput(btn, storeRow);
+            const quantity = quantityInput
+                ? parseInt(quantityInput.value, 10)
+                : NaN;
+
+            if (!Number.isNaN(quantity) && quantity >= 1) {
+                addToCart(storeRow, quantity);
+            } else {
+                helpers.showToast(helpers.t("cartMinQuantity"), "danger");
+            }
         });
 
         if (checkoutForm) {
@@ -339,13 +393,16 @@
 
                 if (cart.length === 0) {
                     e.preventDefault();
-                    showToast("Your cart is empty");
+                    helpers.showToast(helpers.t("cartEmpty"), "danger");
                     return;
                 }
 
                 if (!deliverysystemId) {
                     e.preventDefault();
-                    showToast("Please select a delivery location");
+                    helpers.showToast(
+                        helpers.t("cartSelectDelivery"),
+                        "danger",
+                    );
                     return;
                 }
 

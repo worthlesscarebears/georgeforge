@@ -22,8 +22,8 @@
         <table class="table table-hover table-striped w-100" id="table-store">
             <thead>
                 <tr>
-                    <th class="d-none">{% translate "Group Order" %}</th>
-                    <th class="d-none">{% translate "Group Name" %}</th>
+                    <th>{% translate "Group Order" %}</th>
+                    <th>{% translate "Group Name" %}</th>
                     <th>{% translate "Item" %}</th>
                     <th>{% translate "Description" %}</th>
                     <th>{% translate "Price" %}</th>
@@ -38,17 +38,17 @@
                             data-for-sale-id="{{ entry.id }}"
                             data-eve-type-id="{{ entry.eve_type.id }}"
                             data-eve-type-name="{{ entry.eve_type.name }}"
-                            data-eve-type-icon="https://images.evetech.net/types/{{ entry.eve_type.id }}/icon?size=64""
+                            data-eve-type-icon="https://images.evetech.net/types/{{ entry.eve_type.id }}/icon?size=64"
                             data-price="{{ entry.price }}"
                             data-deposit="{{ entry.deposit }}"
                             data-description="{{ entry.description }}"
                             data-group="{{ group_name }}">
-                            <td class="d-none group-order">{{ forloop.parentloop.counter0 }}</td>
-                            <td class="d-none group-name">{{ group_name }}</td>
+                            <td class="group-order">{{ forloop.parentloop.counter0 }}</td>
+                            <td class="group-name">{{ group_name }}</td>
                             <td>
                                 <div class="d-flex align-items-center gap-2">
-                                    <div class="position-relative" style="width: 32px; height: 32px;">{{ entry.eve_type|evetype_icon:32|safe }}</div>
-                                    <span>{% translate entry.eve_type.name %}</span>
+                                    <div class="gf-icon-wrapper">{{ entry.eve_type|evetype_icon:32|safe }}</div>
+                                    <span>{{ entry.eve_type.name }}</span>
                                 </div>
                             </td>
                             <td>{{ entry.description|safe }}</td>
@@ -126,62 +126,14 @@
     </div>
 {% endblock details %}
 {% block extra_javascript %}
-    {% include "bundles/datatables-js-bs5.html" %}
-    {% include "bundles/moment-js.html" %}
-    {% get_datatables_language_static LANGUAGE_CODE as DT_LANG_PATH %}
+    {{ block.super }}
+    {% include "bundles/datatables-2-js-bs5.html" %}
+    {% include "bundles/datatables-2-responsive-js.html" %}
     <script src="{% static 'georgeforge/js/store-table.js' %}"></script>
     <script src="{% static 'georgeforge/js/cart.js' %}"></script>
 {% endblock extra_javascript %}
 {% block extra_css %}
-    {% include "bundles/datatables-css-bs5.html" %}
-    <style>
-            .group-row th {
-            font-weight: 600;
-            padding: 12px 16px;
-            border-bottom: 2px solid var(--bs-border-color);
-        }
-        .pip {
-            display: block;
-            position: absolute;
-            top: 0px;
-        }
-        .cart-drawer {
-            position: fixed;
-            top: 0;
-            right: -400px;
-            width: 400px;
-            height: 100vh;
-            background: var(--bs-body-bg);
-            box-shadow: -2px 0 5px rgba(0,0,0,0.1);
-            transition: right 0.3s ease-in-out;
-            z-index: 1050;
-            padding: 20px;
-            overflow-y: auto;
-        }
-        .cart-drawer.open {
-            right: 0;
-        }
-        .cart-overlay {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0,0,0,0.5);
-            z-index: 1040;
-            display: none;
-        }
-        .cart-overlay.open {
-            display: block;
-        }
-        .cart-item {
-            border-bottom: 1px solid var(--bs-border-color);
-            padding: 10px 0;
-        }
-        .cart-item:last-child {
-            border-bottom: none;
-        }
-    </style>
+    {{ block.super }}
+    {% include "bundles/datatables-2-css-bs5.html" %}
+    {% include "bundles/datatables-2-responsive-css.html" %}
 {% endblock extra_css %}
-{% block extra_script %}
-{% endblock extra_script %}

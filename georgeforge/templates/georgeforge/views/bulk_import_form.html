@@ -5,19 +5,17 @@
 {% load django_bootstrap5 %}
 {% block details %}
     <form method="get" action="{% url 'georgeforge:export_offers' %}">
-        <input class="btn btn-primary" type="submit" value="Download CSV" />
+        <input class="btn btn-primary"
+               type="submit"
+               value="{% translate 'Download CSV' %}" />
     </form>
     <form class="m-3"
           method="post"
           id="order-form"
           action="{% url 'georgeforge:bulk_import_form' %}">
         {% csrf_token %} {% bootstrap_form form %}
-        <input class="btn btn-primary" type="submit" />
+        <input class="btn btn-primary"
+               type="submit"
+               value="{% translate 'Import' %}" />
     </form>
 {% endblock details %}
-{% block extra_javascript %}
-{% endblock extra_javascript %}
-{% block extra_css %}
-{% endblock extra_css %}
-{% block extra_script %}
-{% endblock extra_script %}

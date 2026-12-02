@@ -27,7 +27,7 @@
                     <tr>
                         <td>
                             <div class="d-flex align-items-center gap-2">
-                                <div class="position-relative" style="width: 32px; height: 32px;">{{ line.for_sale.eve_type|evetype_icon:32|safe }}</div>
+                                <div class="gf-icon-wrapper">{{ line.for_sale.eve_type|evetype_icon:32|safe }}</div>
                                 <span>{{ line.for_sale.eve_type.name }}</span>
                             </div>
                         </td>
@@ -208,13 +208,3 @@
         </div>
     </form>
 {% endblock details %}
-{% block extra_css %}
-    {% include "bundles/datatables-css-bs5.html" %}
-    <style>
-        .pip {
-            display: block;
-            position: absolute;
-            top: 0px;
-        }
-    </style>
-{% endblock extra_css %}

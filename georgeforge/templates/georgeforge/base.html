@@ -1,5 +1,6 @@
 {% extends "allianceauth/base-bs5.html" %}
 {% load i18n %}
+{% load aa_i18n %}
 {% load static %}
 {% block page_title %}
     {% translate "George Forge" %}
@@ -16,3 +17,73 @@
         {% endblock details %}
     </div>
 {% endblock content %}
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'georgeforge/css/georgeforge.css' %}" />
+{% endblock extra_css %}
+{% block extra_javascript %}
+    {% get_datatables_language_static LANGUAGE_CODE as DT_LANG_PATH %}
+    {% translate "Item not found" as gf_cart_item_not_found %}
+    {% translate "Added %(quantity)sx %(name)s to cart" as gf_cart_added_item %}
+    {% translate "Removed %(name)s from cart" as gf_cart_removed_item %}
+    {% translate "Quantity must be at least 1" as gf_cart_min_quantity %}
+    {% translate "Your cart is empty" as gf_cart_empty %}
+    {% translate "Please select a delivery location" as gf_cart_select_delivery %}
+    {% translate "/ unit" as gf_cart_per_unit %}
+    {% translate "deposit" as gf_cart_deposit %}
+    {% translate "Item Icon" as gf_item_icon_alt %}
+    {% translate "Deposit" as gf_order_deposit %}
+    {% translate "Deposit due" as gf_order_deposit_due %}
+    {% translate "Discount" as gf_order_discount %}
+    {% translate "All statuses" as gf_order_all_statuses %}
+    {% translate "Status" as gf_order_filter_status %}
+    {% translate "Delivery system updated successfully" as gf_order_system_updated %}
+    {% translate "Delivery system is required" as gf_order_system_required %}
+    {% translate "Status updated successfully" as gf_order_status_updated %}
+    {% translate "Status is required" as gf_order_status_required %}
+    {% translate "Payment updated successfully" as gf_order_paid_updated %}
+    {% translate "Valid payment amount is required" as gf_order_paid_invalid %}
+    {% translate "Negative payment not allowed" as gf_order_paid_negative %}
+    {% translate "Estimated delivery date updated successfully" as gf_order_estimated_date_updated %}
+    {% translate "Failed to update order" as gf_order_update_failed %}
+    {% translate "Save" as gf_order_save %}
+    {% translate "Cancel" as gf_order_cancel %}
+    {% translate "Edit" as gf_order_edit %}
+    {% translate "e.g. 2026-05-01" as gf_order_estimated_date_placeholder %}
+    <script>
+        window.GEORGEFORGE_CONFIG = {
+            languageCode: "{{ LANGUAGE_CODE|escapejs }}",
+            dtLanguageUrl: "{{ DT_LANG_PATH|escapejs }}",
+            csrfToken: "{{ csrf_token|escapejs }}",
+            translations: {
+                cartItemNotFound: "{{ gf_cart_item_not_found|escapejs }}",
+                cartAddedItem: "{{ gf_cart_added_item|escapejs }}",
+                cartRemovedItem: "{{ gf_cart_removed_item|escapejs }}",
+                cartMinQuantity: "{{ gf_cart_min_quantity|escapejs }}",
+                cartEmpty: "{{ gf_cart_empty|escapejs }}",
+                cartSelectDelivery: "{{ gf_cart_select_delivery|escapejs }}",
+                cartPerUnit: "{{ gf_cart_per_unit|escapejs }}",
+                cartDeposit: "{{ gf_cart_deposit|escapejs }}",
+                itemIconAlt: "{{ gf_item_icon_alt|escapejs }}",
+                orderDeposit: "{{ gf_order_deposit|escapejs }}",
+                orderDepositDue: "{{ gf_order_deposit_due|escapejs }}",
+                orderDiscount: "{{ gf_order_discount|escapejs }}",
+                orderAllStatuses: "{{ gf_order_all_statuses|escapejs }}",
+                orderFilterStatus: "{{ gf_order_filter_status|escapejs }}",
+                orderSystemUpdated: "{{ gf_order_system_updated|escapejs }}",
+                orderSystemRequired: "{{ gf_order_system_required|escapejs }}",
+                orderStatusUpdated: "{{ gf_order_status_updated|escapejs }}",
+                orderStatusRequired: "{{ gf_order_status_required|escapejs }}",
+                orderPaidUpdated: "{{ gf_order_paid_updated|escapejs }}",
+                orderPaidInvalid: "{{ gf_order_paid_invalid|escapejs }}",
+                orderPaidNegative: "{{ gf_order_paid_negative|escapejs }}",
+                orderEstimatedDateUpdated: "{{ gf_order_estimated_date_updated|escapejs }}",
+                orderUpdateFailed: "{{ gf_order_update_failed|escapejs }}",
+                orderSave: "{{ gf_order_save|escapejs }}",
+                orderCancel: "{{ gf_order_cancel|escapejs }}",
+                orderEdit: "{{ gf_order_edit|escapejs }}",
+                orderEstimatedDatePlaceholder: "{{ gf_order_estimated_date_placeholder|escapejs }}",
+            },
+        };
+    </script>
+    <script src="{% static 'georgeforge/js/common.js' %}"></script>
+{% endblock extra_javascript %}
