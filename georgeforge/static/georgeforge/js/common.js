@@ -177,6 +177,26 @@
             lengthMenu: [10, 25, 50, 100],
             stateSave: true,
             stateDuration: 0,
+            stateSaveCallback: function (settings, data) {
+                try {
+                    localStorage.setItem(
+                        `gf_dt2_${settings.sInstance}_${window.location.pathname}`,
+                        JSON.stringify(data),
+                    );
+                } catch (_err) {
+                    // Ignore storage quota / privacy mode errors
+                }
+            },
+            stateLoadCallback: function (settings) {
+                try {
+                    const raw = localStorage.getItem(
+                        `gf_dt2_${settings.sInstance}_${window.location.pathname}`,
+                    );
+                    return raw ? JSON.parse(raw) : null;
+                } catch (_err) {
+                    return null;
+                }
+            },
         };
 
         const merged = Object.assign({}, defaults, overrides);

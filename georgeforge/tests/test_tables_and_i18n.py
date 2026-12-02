@@ -938,3 +938,22 @@ class ViewsTemplatesAndI18nTests(TestCase):
                 content,
                 f"Unexpected Django block tag in {js_file.name}",
             )
+
+    def test_store_unlocalizes_data_price_and_sort_attributes(self):
+        self.client.force_login(self.users["buyer"])
+        ForSale.objects.create(
+            eve_type=self.types["rifter"],
+            description="Decimal test ship",
+            price=Decimal("123456.75"),
+            deposit=Decimal("2500.50"),
+        )
+        with override("de"):
+            resp = self.client.get(
+                reverse("georgeforge:store"), HTTP_ACCEPT_LANGUAGE="de"
+            )
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+        self.assertIn('data-price="123456.75"', html)
+        self.assertIn('data-deposit="2500.50"', html)
+        self.assertIn('data-sort="123456.75"', html)
+        self.assertIn('data-sort="2500.50"', html)

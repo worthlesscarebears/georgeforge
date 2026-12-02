@@ -1,5 +1,6 @@
 {% extends "georgeforge/base.html" %}
 {% load i18n %}
+{% load l10n %}
 {% load humanize %}
 {% load static %}
 {% load georgeforge_extras %}
@@ -39,8 +40,8 @@
                             data-eve-type-id="{{ entry.eve_type.id }}"
                             data-eve-type-name="{{ entry.eve_type.name }}"
                             data-eve-type-icon="https://images.evetech.net/types/{{ entry.eve_type.id }}/icon?size=64"
-                            data-price="{{ entry.price }}"
-                            data-deposit="{{ entry.deposit }}"
+                            data-price="{{ entry.price|unlocalize }}"
+                            data-deposit="{{ entry.deposit|unlocalize }}"
                             data-description="{{ entry.description }}"
                             data-group="{{ group_name }}">
                             <td class="group-order">{{ forloop.parentloop.counter0 }}</td>
@@ -52,8 +53,8 @@
                                 </div>
                             </td>
                             <td>{{ entry.description|safe }}</td>
-                            <td data-sort="{{ entry.price }}">{{ entry.price|intcomma }} ISK</td>
-                            <td data-sort="{{ entry.deposit }}">
+                            <td data-sort="{{ entry.price|unlocalize }}">{{ entry.price|intcomma }} ISK</td>
+                            <td data-sort="{{ entry.deposit|unlocalize }}">
                                 {% if entry.deposit %}
                                     {{ entry.deposit|intcomma }} ISK
                                 {% else %}
