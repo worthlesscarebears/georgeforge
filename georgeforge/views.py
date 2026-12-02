@@ -109,23 +109,19 @@ def my_orders(request: WSGIRequest) -> HttpResponse:
     :param request: WSGIRequest:
 
     """
-
-    my_orders = (
-        Order.objects.select_related(*ORDER_SELECT_RELATED)
-        .filter(user=request.user, status__lt=Order.OrderStatus.DELIVERED)
-        .order_by("-id")
-    )
-    done_orders = (
-        Order.objects.select_related(*ORDER_SELECT_RELATED)
-        .filter(user=request.user, status__gte=Order.OrderStatus.DELIVERED)
-        .order_by("-id")
-    )
-
     context = {
-        "my_orders": my_orders,
-        "done_orders": done_orders,
         "user_id": request.user.id,
         "clear_cart": request.session.pop("georgeforge_cart_clear", False),
+        "active_status_choices": [
+            (v, str(lbl))
+            for v, lbl in Order.OrderStatus.choices
+            if v < Order.OrderStatus.DELIVERED
+        ],
+        "completed_status_choices": [
+            (v, str(lbl))
+            for v, lbl in Order.OrderStatus.choices
+            if v >= Order.OrderStatus.DELIVERED
+        ],
     }
 
     return render(request, "georgeforge/views/my_orders.html", context)
@@ -813,24 +809,28 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
     :param request: WSGIRequest:
 
     """
-    orders = (
-        Order.objects.select_related(*ORDER_SELECT_RELATED)
-        .filter(status__lt=Order.OrderStatus.DELIVERED)
-        .order_by("-id")
-    )
-    done_orders = (
-        Order.objects.select_related(*ORDER_SELECT_RELATED)
-        .filter(status__gte=Order.OrderStatus.DELIVERED)
-        .order_by("-id")
-    )
-    dsystems = []
-    for x in DeliverySystem.objects.select_related("system").all():
-        dsystems.append([x.system.id, x.friendly])
     context = {
-        "all_orders": orders,
-        "done_orders": done_orders,
-        "status": Order.OrderStatus.choices,
-        "dsystems": dsystems,
+        "active_status_choices": [
+            (v, str(lbl))
+            for v, lbl in Order.OrderStatus.choices
+            if v < Order.OrderStatus.DELIVERED
+        ],
+        "completed_status_choices": [
+            (v, str(lbl))
+            for v, lbl in Order.OrderStatus.choices
+            if v >= Order.OrderStatus.DELIVERED
+        ],
+        "orders_meta": {
+            "statuses": [
+                {"value": v, "label": str(lbl)} for v, lbl in Order.OrderStatus.choices
+            ],
+            "deliverySystems": [
+                {"id": ds.system_id, "name": ds.friendly}
+                for ds in DeliverySystem.objects.filter(enabled=True)
+                .select_related("system")
+                .order_by("system__name")
+            ],
+        },
     }
 
     return render(request, "georgeforge/views/all_orders.html", context)
