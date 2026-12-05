@@ -45,5 +45,10 @@
     trufflehog.enable = true;
   };
 
+  enterTest = ''
+    set -euo pipefail
+    python runtests.py georgeforge -v 2
+  '';
+
   devcontainer.enable = true;
 }

@@ -1,22 +1,20 @@
 name: Tests
 
 on:
+  pull_request:
   push:
     branches:
-      - "main"
+      - main
+  workflow_dispatch:
 
-    tags-ignore:
-      - "**"
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
-  pull_request:
-    branches:
-      - "**"
-
-    tags-ignore:
-      - "**"
+permissions:
+  contents: read
 
 jobs:
-  # pre-commit Checks
   devenv-test:
     name: Devenv Test
     runs-on: ubuntu-latest
@@ -30,5 +28,5 @@ jobs:
           name: devenv
       - name: Install devenv.sh
         run: nix profile install nixpkgs#devenv
-      - name: Build the devenv shell and run any git hooks
+      - name: Run devenv tests
         run: devenv test
