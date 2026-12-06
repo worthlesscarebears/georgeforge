@@ -16,7 +16,6 @@
                 statuses: [],
                 deliverySystems: [],
                 itemGroups: [],
-                defaultProfitPercent: "",
                 managerCharacterName: "",
                 urls: {},
             };
@@ -31,7 +30,6 @@
                 itemGroups: Array.isArray(parsed.itemGroups)
                     ? parsed.itemGroups
                     : [],
-                defaultProfitPercent: parsed.defaultProfitPercent || "",
                 managerCharacterName: parsed.managerCharacterName || "",
                 urls: parsed.urls || {},
             };
@@ -40,7 +38,6 @@
                 statuses: [],
                 deliverySystems: [],
                 itemGroups: [],
-                defaultProfitPercent: "",
                 managerCharacterName: "",
                 urls: {},
             };
@@ -432,37 +429,6 @@
                 },
             },
             {
-                data: "profit_percent",
-                width: "80px",
-                className: "text-end gf-num gf-editable-td",
-                render: (_data, type, row) => {
-                    if (type !== "display") {
-                        return row.profit_percent || "";
-                    }
-                    const url = (row.urls && row.urls.update) || "";
-                    const val = row.profit_percent || "";
-                    const display =
-                        val !== ""
-                            ? `${gf.escapeHtml(val)}%`
-                            : `<span class="text-muted">—</span>`;
-                    return renderInlineCell(
-                        "profit_percent",
-                        url,
-                        val,
-                        display,
-                    );
-                },
-            },
-            {
-                data: "profit_amount",
-                width: "120px",
-                className: "text-end gf-num gf-financial-val text-success",
-                render: (_data, type, row) =>
-                    type === "display"
-                        ? gf.escapeHtml(gf.formatNumber(row.profit_amount))
-                        : row.profit_amount,
-            },
-            {
                 data: "delivery_system_name",
                 type: "string",
                 width: "150px",
@@ -532,7 +498,6 @@
         const totalEl = document.getElementById("gf-kpi-total");
         const paidEl = document.getElementById("gf-kpi-paid");
         const remainingEl = document.getElementById("gf-kpi-remaining");
-        const profitEl = document.getElementById("gf-kpi-profit");
 
         if (ordersEl) {
             ordersEl.textContent = `${summary.order_count} / ${summary.total_units}`;
@@ -545,9 +510,6 @@
         }
         if (remainingEl) {
             remainingEl.textContent = gf.formatISK(summary.total_remaining);
-        }
-        if (profitEl) {
-            profitEl.textContent = gf.formatISK(summary.total_profit);
         }
     }
 
@@ -665,14 +627,6 @@
                 `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
                 `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
                 `</div>`;
-        } else if (field === "profit_percent") {
-            editorHtml =
-                `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input-sm justify-content-end">` +
-                `<input type="number" min="0" max="999.99" step="0.01" class="form-control gf-editor-input" placeholder="%" value="${gf.escapeHtml(current)}" />` +
-                `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
-                `<button type="button" class="btn btn-outline-danger gf-editor-clear" title="${clearLabel}"><i class="fa-solid fa-eraser"></i></button>` +
-                `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
-                `</div>`;
         } else if (field === "price" || field === "paid") {
             editorHtml =
                 `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input justify-content-end">` +
@@ -742,16 +696,6 @@
                 if (input) input.focus();
                 return;
             }
-        } else if (field === "profit_percent" && raw !== "") {
-            const n = Number(raw);
-            if (Number.isNaN(n) || !Number.isFinite(n) || n < 0 || n > 999.99) {
-                gf.showToast(
-                    gf.gettext("Profit % must be between 0 and 999.99"),
-                    "danger",
-                );
-                if (input) input.focus();
-                return;
-            }
         }
 
         const controls = cell.querySelectorAll("input, textarea, button");
@@ -767,7 +711,6 @@
             created_at: "orderDateUpdated",
             delivered_at: "orderDeliveredAtUpdated",
             estimated_delivery_date: "orderEstimatedDateUpdated",
-            profit_percent: "orderProfitUpdated",
             notes: "orderNotesUpdated",
         };
 
@@ -856,7 +799,6 @@
         const paidEl = document.getElementById("gf-create-paid");
         const systemEl = document.getElementById("gf-create-system");
         const statusEl = document.getElementById("gf-create-status");
-        const profitEl = document.getElementById("gf-create-profit");
         const orderDateEl = document.getElementById("gf-create-order-date");
         const etaEl = document.getElementById("gf-create-eta");
         const deliveredAtEl = document.getElementById("gf-create-delivered-at");
@@ -871,9 +813,6 @@
         );
         const previewRemainingEl = document.getElementById(
             "gf-create-preview-remaining",
-        );
-        const previewProfitEl = document.getElementById(
-            "gf-create-preview-profit",
         );
 
         function showError(msg) {
@@ -891,25 +830,18 @@
             const qty = Math.max(0, parseInt(qtyEl.value || "0", 10) || 0);
             const price = Math.max(0, parseFloat(priceEl.value || "0") || 0);
             const paid = Math.max(0, parseFloat(paidEl.value || "0") || 0);
-            const pct = parseFloat(profitEl.value || "");
             const status = Number(statusEl.value || 0);
 
             const total = status === REJECTED_STATUS ? 0 : qty * price;
             const remaining = status === REJECTED_STATUS ? 0 : total - paid;
-            const profit =
-                status === REJECTED_STATUS || Number.isNaN(pct)
-                    ? 0
-                    : (total * pct) / 100;
 
             if (previewTotalEl)
                 previewTotalEl.textContent = gf.formatISK(total);
             if (previewRemainingEl)
                 previewRemainingEl.textContent = gf.formatISK(remaining);
-            if (previewProfitEl)
-                previewProfitEl.textContent = gf.formatISK(profit);
         }
 
-        [qtyEl, priceEl, paidEl, profitEl, statusEl].forEach((el) => {
+        [qtyEl, priceEl, paidEl, statusEl].forEach((el) => {
             if (el) el.addEventListener("input", updatePreview);
             if (el) el.addEventListener("change", updatePreview);
         });
@@ -1023,7 +955,6 @@
                 paid: paidEl.value || "0",
                 deliverysystem_id: Number(systemEl.value),
                 status: Number(statusEl.value),
-                profit_percent: profitEl.value,
                 created_at: orderDateEl.value,
                 estimated_delivery_date: etaEl.value,
                 delivered_at: deliveredAtEl.value,
@@ -1046,7 +977,6 @@
                 if (itemSelect) {
                     itemSelect.clear(true);
                 }
-                if (profitEl) profitEl.value = meta.defaultProfitPercent;
                 if (
                     window.bootstrap &&
                     window.bootstrap.Modal &&
@@ -1919,37 +1849,6 @@
                         );
                     });
                 });
-
-            const bulkProfitApply = document.getElementById(
-                "gf-bulk-profit-apply",
-            );
-            const bulkProfitInput = document.getElementById("gf-bulk-profit");
-            if (bulkProfitApply && bulkProfitInput) {
-                const applyBulkProfit = () => {
-                    const raw = bulkProfitInput.value.trim();
-                    if (raw !== "") {
-                        const n = Number(raw);
-                        if (
-                            Number.isNaN(n) ||
-                            !Number.isFinite(n) ||
-                            n < 0 ||
-                            n > 999.99
-                        ) {
-                            gf.showToast(gf.t("orderProfitInvalid"), "danger");
-                            bulkProfitInput.focus();
-                            return;
-                        }
-                    }
-                    runBulkUpdate("profit_percent", raw);
-                };
-                bulkProfitApply.addEventListener("click", applyBulkProfit);
-                bulkProfitInput.addEventListener("keydown", (event) => {
-                    if (event.key === "Enter") {
-                        event.preventDefault();
-                        applyBulkProfit();
-                    }
-                });
-            }
 
             const bulkStatusApply = document.getElementById(
                 "gf-bulk-status-apply",

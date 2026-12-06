@@ -580,20 +580,15 @@ class OrdersDataApiTests(TestCase):
     def test_spreadsheet_fields_filters_sorting_and_summary(self):
         self.client.force_login(self.users["manager"])
 
-        # Set explicit dates, deposit_taken, and profit_percent on test orders
+        # Set explicit dates and deposit_taken on test orders
         Order.objects.filter(pk=self.order_buyer_pending.pk).update(
             created_at=datetime(2026, 5, 1, 12, 0, tzinfo=dt_timezone.utc),
             deposit_taken_from_master=True,
-            profit_percent=Decimal("10.00"),
         )
         Order.objects.filter(pk=self.order_buyer_delivered.pk).update(
             created_at=datetime(2026, 4, 1, 12, 0, tzinfo=dt_timezone.utc),
             delivered_at=date(2026, 4, 15),
             deposit_taken_from_master=True,
-            profit_percent=Decimal("5.00"),
-        )
-        Order.objects.filter(pk=self.order_other_rejected.pk).update(
-            profit_percent=Decimal("10.00"),
         )
 
         # Bucket "all" includes active + completed; summary excludes REJECTED
@@ -621,8 +616,6 @@ class OrdersDataApiTests(TestCase):
             + Decimal("2500000.00")
             + Decimal("5000000.00"),
         )
-        # Profit: 10% of 20M (2M) + 5% of 2.5M (125k); rejected order contributes 0
-        self.assertEqual(Decimal(summary["total_profit"]), Decimal("2125000.00"))
 
         rows_by_id = {r["id"]: r for r in payload["data"]}
         delivered_row = rows_by_id[self.order_buyer_delivered.id]
@@ -631,13 +624,11 @@ class OrdersDataApiTests(TestCase):
         self.assertEqual(delivered_row["delivered_at"], "2026-04-15")
         self.assertEqual(delivered_row["time_to_complete"], 14)
         self.assertEqual(Decimal(delivered_row["remaining"]), Decimal("0.00"))
-        self.assertEqual(Decimal(delivered_row["profit_amount"]), Decimal("125000.00"))
         self.assertEqual(delivered_row["notes"], "Done deal")
 
         rejected_row = rows_by_id[self.order_other_rejected.id]
         self.assertEqual(Decimal(rejected_row["effective_total"]), Decimal("0.00"))
         self.assertEqual(Decimal(rejected_row["remaining"]), Decimal("0.00"))
-        self.assertEqual(Decimal(rejected_row["profit_amount"]), Decimal("0.00"))
 
         # Group filter (ship group via g:<id>)
         cruiser_group_id = self.types["caracal"].group_id
@@ -739,8 +730,8 @@ class OrdersDataApiTests(TestCase):
             [self.order_buyer_delivered.id],
         )
 
-        # Sort on computed columns (remaining, profit_amount, subtotal, effective_total)
-        for col in ("remaining", "profit_amount", "subtotal", "effective_total"):
+        # Sort on computed columns (remaining, subtotal, effective_total)
+        for col in ("remaining", "subtotal", "effective_total"):
             resp_sort = self.client.get(
                 self.url,
                 {
@@ -1135,7 +1126,6 @@ class OrderUpdateEndpointsTests(TestCase):
         self.order.discount_amount = Decimal("2000.00")
         self.order.original_price = Decimal("20000.00")
         self.order.totalcost = Decimal("18000.00")
-        self.order.profit_percent = Decimal("10.00")
         self.order.save()
 
         resp = self._patch_order(self.order.id, {"price": "15,000"})
@@ -1144,7 +1134,6 @@ class OrderUpdateEndpointsTests(TestCase):
         self.assertEqual(self.order.price, Decimal("15000.00"))
         self.assertEqual(self.order.subtotal, Decimal("30000.00"))
         self.assertEqual(self.order.totalcost, Decimal("28000.00"))
-        self.assertEqual(self.order.profit_amount, Decimal("2800.00"))
 
         # Allow 0 price (e.g. Corp Spare Stock)
         resp_zero = self._patch_order(self.order.id, {"price": "0"})
@@ -1172,7 +1161,7 @@ class OrderUpdateEndpointsTests(TestCase):
         self.assertEqual(self.order.quantity, 3)
         self.assertEqual(self.order.totalcost, Decimal("30000.00"))
 
-    def test_order_update_dates_deposit_taken_profit_and_notes(self):
+    def test_order_update_dates_deposit_taken_and_notes(self):
         # Order date
         self.assertEqual(
             self._patch_order(self.order.id, {"created_at": "2026-05-01"}).status_code,
@@ -1207,21 +1196,6 @@ class OrderUpdateEndpointsTests(TestCase):
                 self.order.id, {"deposit_taken_from_master": "maybe"}
             ).status_code,
             400,
-        )
-
-        # Profit %
-        resp_p = self._patch_order(self.order.id, {"profit_percent": "12%"})
-        self.assertEqual(resp_p.status_code, 200)
-        self.assertEqual(
-            Decimal(resp_p.json()["order"]["profit_amount"]), Decimal("2400.00")
-        )
-        self.assertEqual(
-            self._patch_order(self.order.id, {"profit_percent": ""}).status_code, 200
-        )
-        self.order.refresh_from_db()
-        self.assertIsNone(self.order.profit_percent)
-        self.assertEqual(
-            self._patch_order(self.order.id, {"profit_percent": "-5"}).status_code, 400
         )
 
         # Notes
@@ -1265,21 +1239,6 @@ class OrderUpdateEndpointsTests(TestCase):
         other.refresh_from_db()
         self.assertTrue(self.order.deposit_taken_from_master)
         self.assertTrue(other.deposit_taken_from_master)
-
-        resp_profit = self.client.post(
-            url,
-            data=json.dumps(
-                {
-                    "order_ids": [self.order.id, other.id],
-                    "field": "profit_percent",
-                    "value": "5",
-                }
-            ),
-            content_type="application/json",
-        )
-        self.assertEqual(resp_profit.status_code, 200)
-        self.order.refresh_from_db()
-        self.assertEqual(self.order.profit_percent, Decimal("5.00"))
 
         resp_status = self.client.post(
             url,
@@ -1351,7 +1310,6 @@ class OrderUpdateEndpointsTests(TestCase):
                     "paid": "50000000",
                     "deliverysystem_id": self.systems["jita"].id,
                     "status": Order.OrderStatus.DELIVERED,
-                    "profit_percent": "10",
                     "deposit_taken_from_master": True,
                     "notes": "Manual contract test",
                 }
@@ -1363,7 +1321,6 @@ class OrderUpdateEndpointsTests(TestCase):
         self.assertEqual(created["group_name"], "Cruiser")
         self.assertEqual(Decimal(created["totalcost"]), Decimal("500000000.00"))
         self.assertEqual(Decimal(created["remaining"]), Decimal("450000000.00"))
-        self.assertEqual(Decimal(created["profit_amount"]), Decimal("50000000.00"))
         self.assertEqual(created["delivered_at"], timezone.localdate().isoformat())
         self.assertTrue(created["deposit_taken_from_master"])
 

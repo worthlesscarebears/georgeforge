@@ -128,7 +128,6 @@ class OrderPatchForm(forms.Form):
             "paid",
             "price",
             "quantity",
-            "profit_percent",
             "deposit_taken_from_master",
             "created_at",
             "delivered_at",
@@ -173,20 +172,6 @@ class OrderPatchForm(forms.Form):
         error_messages={
             "invalid": _("Invalid quantity"),
             "min_value": _("Minimum quantity is 1"),
-        },
-    )
-    profit_percent = FlexibleDecimalField(
-        min_value=Decimal("0"),
-        max_value=Decimal("999.99"),
-        max_digits=5,
-        decimal_places=2,
-        strip_percent=True,
-        required=False,
-        error_messages={
-            "invalid": _("Invalid profit percentage"),
-            "min_value": _("Profit percentage must be between 0 and 999.99"),
-            "max_value": _("Profit percentage must be between 0 and 999.99"),
-            "max_digits": _("Profit percentage must be between 0 and 999.99"),
         },
     )
     deposit_taken_from_master = StrictBooleanField(required=False)
@@ -330,20 +315,6 @@ class OrderCreateForm(forms.Form):
         error_messages={"invalid": _("Invalid delivery date")},
     )
     deposit_taken_from_master = StrictBooleanField(required=False)
-    profit_percent = FlexibleDecimalField(
-        min_value=Decimal("0"),
-        max_value=Decimal("999.99"),
-        max_digits=5,
-        decimal_places=2,
-        strip_percent=True,
-        required=False,
-        error_messages={
-            "invalid": _("Invalid profit percentage"),
-            "min_value": _("Profit percentage must be between 0 and 999.99"),
-            "max_value": _("Profit percentage must be between 0 and 999.99"),
-            "max_digits": _("Profit percentage must be between 0 and 999.99"),
-        },
-    )
     estimated_delivery_date = forms.CharField(
         max_length=50,
         required=False,
@@ -356,10 +327,6 @@ class OrderCreateForm(forms.Form):
         required=False,
         error_messages={"max_length": _("Notes cannot exceed 4096 characters")},
     )
-
-    def __init__(self, data=None, *args, **kwargs):
-        self.has_profit_percent = isinstance(data, dict) and "profit_percent" in data
-        super().__init__(data, *args, **kwargs)
 
     def clean_eve_type_id(self):
         eve_type_id = self.cleaned_data["eve_type_id"]
@@ -411,7 +378,6 @@ class OrderBulkUpdateForm(forms.Form):
 
     SUPPORTED_FIELDS = (
         ("deposit_taken_from_master", "deposit_taken_from_master"),
-        ("profit_percent", "profit_percent"),
         ("delivered_at", "delivered_at"),
         ("status", "status"),
     )

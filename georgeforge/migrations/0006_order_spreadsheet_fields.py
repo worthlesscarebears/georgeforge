@@ -1,10 +1,6 @@
 # Generated manually for GeorgeForge Order spreadsheet parity fields
 
-# Standard Library
-from decimal import Decimal
-
 # Django
-import django.core.validators
 import django.utils.timezone
 from django.db import migrations, models
 
@@ -47,19 +43,6 @@ class Migration(migrations.Migration):
                     "Whether the deposit has been reconciled from the Master wallet"
                 ),
                 verbose_name="Deposit taken from Master",
-            ),
-        ),
-        migrations.AddField(
-            model_name="order",
-            name="profit_percent",
-            field=models.DecimalField(
-                blank=True,
-                decimal_places=2,
-                help_text="Profit margin percentage for this order",
-                max_digits=5,
-                null=True,
-                validators=[django.core.validators.MinValueValidator(Decimal("0"))],
-                verbose_name="Profit %",
             ),
         ),
         migrations.AlterField(

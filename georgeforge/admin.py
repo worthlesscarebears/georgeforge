@@ -121,7 +121,6 @@ class OrderAdmin(ManageStoreAdmin):
         "paid",
         "deposit_taken_from_master",
         "delivered_at",
-        "profit_percent",
         "original_price",
         "discount_amount",
         "voucher_code",

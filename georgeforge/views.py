@@ -7,7 +7,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, time
-from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal
 from operator import attrgetter
 
 # Third Party
@@ -105,20 +105,6 @@ def _order_group_label(eve_type) -> str:
     if category is not None and category.id != EVE_SHIP_CATEGORY_ID:
         return category.name
     return group.name
-
-
-def _default_profit_percent() -> Decimal | None:
-    """Parse app_settings.GEORGEFORGE_DEFAULT_PROFIT_PERCENT to a Decimal or None."""
-    raw = app_settings.GEORGEFORGE_DEFAULT_PROFIT_PERCENT
-    if raw is None or raw == "":
-        return None
-    try:
-        val = Decimal(str(raw))
-    except (InvalidOperation, TypeError, ValueError):
-        return None
-    if not val.is_finite() or val < Decimal("0"):
-        return None
-    return val.quantize(Decimal("0.01"))
 
 
 def _order_date_iso(dt: datetime | None) -> str:
@@ -632,18 +618,12 @@ def _create_orders(
     order_user = order_user or request.user
 
     cart_session_id = str(uuid.uuid4())
-    default_profit = _default_profit_percent()
     orders = []
 
     for line in lines:
         line_total = line["line_total"]
         allocation = line.get("discount_amount", Decimal("0"))
         effective_total = line_total - allocation
-        line_profit = (
-            Decimal("0.00")
-            if effective_total <= 0 and default_profit is not None
-            else default_profit
-        )
 
         orders.append(
             Order.objects.create(
@@ -664,7 +644,6 @@ def _create_orders(
                 quantity=line["quantity"],
                 estimated_delivery_date="",
                 cart_session_id=cart_session_id,
-                profit_percent=line_profit,
             )
         )
 
@@ -913,7 +892,6 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
         .order_by("system__name")
     ]
     _target_user, manager_character_name, _manager_error = _manager_order_target()
-    default_profit = _default_profit_percent()
 
     all_status_choices = [(v, str(lbl)) for v, lbl in Order.OrderStatus.choices]
     active_status_choices = [
@@ -933,9 +911,6 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
         "completed_status_choices": completed_status_choices,
         "item_groups": item_groups,
         "delivery_systems": delivery_systems,
-        "default_profit_percent": (
-            f"{default_profit.normalize():f}" if default_profit is not None else ""
-        ),
         "manager_character_name": manager_character_name,
         "orders_meta": {
             "statuses": [
@@ -943,9 +918,6 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
             ],
             "deliverySystems": delivery_systems,
             "itemGroups": item_groups,
-            "defaultProfitPercent": (
-                f"{default_profit.normalize():f}" if default_profit is not None else ""
-            ),
             "managerCharacterName": manager_character_name or "",
             "urls": {
                 "create": reverse("georgeforge:order_create"),
@@ -962,7 +934,7 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
 def _compute_orders_summary(qs) -> tuple[int, dict]:
     """Compute filtered row count and spreadsheet-style KPI totals in one query.
 
-    Rejected/Cancelled orders contribute 0 to value, paid, remaining, and profit
+    Rejected/Cancelled orders contribute 0 to value, paid, and remaining
     to mirror spreadsheet totals.
     """
     non_rejected = ~Q(status=Order.OrderStatus.REJECTED)
@@ -1001,24 +973,6 @@ def _compute_orders_summary(qs) -> tuple[int, dict]:
             ),
             zero,
         ),
-        total_profit=Coalesce(
-            Sum(
-                Case(
-                    When(
-                        non_rejected & Q(profit_percent__isnull=False),
-                        then=ExpressionWrapper(
-                            F("totalcost")
-                            * F("profit_percent")
-                            / Value(Decimal("100")),
-                            output_field=ISK_DECIMAL_FIELD,
-                        ),
-                    ),
-                    default=zero,
-                    output_field=ISK_DECIMAL_FIELD,
-                )
-            ),
-            zero,
-        ),
     )
 
     def _fmt_dec(val) -> str:
@@ -1031,7 +985,6 @@ def _compute_orders_summary(qs) -> tuple[int, dict]:
         "total_value": _fmt_dec(agg["total_value"]),
         "total_paid": _fmt_dec(agg["total_paid"]),
         "total_remaining": _fmt_dec(agg["total_remaining"]),
-        "total_profit": _fmt_dec(agg["total_profit"]),
     }
     return int(agg["_filtered_count"] or 0), summary
 
@@ -1052,11 +1005,6 @@ def _serialize_order_row(order: Order, *, is_admin: bool) -> dict:
         discount_label = ""
 
     group_label = _order_group_label(order.eve_type)
-    profit_pct_str = (
-        f"{order.profit_percent.normalize():f}"
-        if order.profit_percent is not None
-        else ""
-    )
 
     row = {
         "id": order.id,
@@ -1086,8 +1034,6 @@ def _serialize_order_row(order: Order, *, is_admin: bool) -> dict:
         "estimated_delivery_date": order.estimated_delivery_date,
         "delivered_at": order.delivered_at.isoformat() if order.delivered_at else "",
         "time_to_complete": order.time_to_complete,
-        "profit_percent": profit_pct_str,
-        "profit_amount": str(order.profit_amount),
         "notes": order.notes if is_admin else "",
         "cart_session_id": order.cart_session_id,
     }
@@ -1230,8 +1176,6 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         "status": "status",
         "estimated_delivery_date": "estimated_delivery_date",
         "delivered_at": "delivered_at",
-        "profit_percent": "profit_percent",
-        "profit_amount": "_sort_profit_amount",
     }
     if scope == "all":
         sort_field_map["character_name"] = (
@@ -1255,8 +1199,6 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
             "estimated_delivery_date",
             "delivered_at",
             "time_to_complete",
-            "profit_percent",
-            "profit_amount",
             "delivery_system_name",
             "notes",
         ]
@@ -1329,18 +1271,6 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         if "_sort_remaining" in annotations_needed:
             ann["_sort_remaining"] = Case(
                 When(non_rejected, then=F("totalcost") - F("paid")),
-                default=zero,
-                output_field=ISK_DECIMAL_FIELD,
-            )
-        if "_sort_profit_amount" in annotations_needed:
-            ann["_sort_profit_amount"] = Case(
-                When(
-                    non_rejected & Q(profit_percent__isnull=False),
-                    then=ExpressionWrapper(
-                        F("totalcost") * F("profit_percent") / Value(Decimal("100")),
-                        output_field=ISK_DECIMAL_FIELD,
-                    ),
-                ),
                 default=zero,
                 output_field=ISK_DECIMAL_FIELD,
             )
@@ -1489,8 +1419,6 @@ def order_update(request: WSGIRequest, order_id: int) -> JsonResponse:
             _recalculate_order_totals(order)
         if "deposit_taken_from_master" in provided:
             order.deposit_taken_from_master = bool(cd["deposit_taken_from_master"])
-        if "profit_percent" in provided:
-            order.profit_percent = cd["profit_percent"]
         if "notes" in provided:
             order.notes = (cd["notes"] or "").strip()
         if "deliverysystem_id" in provided:
@@ -1570,8 +1498,6 @@ def order_bulk_update(request: WSGIRequest) -> JsonResponse:
 
     if field == "deposit_taken_from_master":
         updated = orders_qs.update(deposit_taken_from_master=bool(parsed_value))
-    elif field == "profit_percent":
-        updated = orders_qs.update(profit_percent=parsed_value)
     elif field == "delivered_at":
         updated = orders_qs.update(delivered_at=parsed_value)
     else:
@@ -1743,16 +1669,6 @@ def order_create(request: WSGIRequest) -> JsonResponse:
     if delivered_at is None and status == Order.OrderStatus.DELIVERED:
         delivered_at = timezone.localdate()
 
-    if form.has_profit_percent:
-        profit_percent = cd["profit_percent"]
-    else:
-        default_profit = _default_profit_percent()
-        profit_percent = (
-            Decimal("0.00")
-            if totalcost <= 0 and default_profit is not None
-            else default_profit
-        )
-
     order = Order.objects.create(
         user=order_user,
         price=price,
@@ -1770,7 +1686,6 @@ def order_create(request: WSGIRequest) -> JsonResponse:
         created_at=created_at,
         delivered_at=delivered_at,
         deposit_taken_from_master=cd["deposit_taken_from_master"],
-        profit_percent=profit_percent,
     )
 
     order = Order.objects.select_related(*ORDER_SELECT_RELATED).get(pk=order.pk)

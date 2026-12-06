@@ -62,10 +62,6 @@
             <span class="text-muted gf-kpi-label">{% translate "Remaining" %}</span>
             <strong class="gf-num" id="gf-kpi-remaining">0.00 ISK</strong>
         </span>
-        <span class="d-inline-flex align-items-baseline gap-1 text-nowrap flex-shrink-0">
-            <span class="text-muted gf-kpi-label">{% translate "Profit" %}</span>
-            <strong class="gf-num text-success" id="gf-kpi-profit">0.00 ISK</strong>
-        </span>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2 gf-toolbar-row"
          id="gf-toolbar-row">
@@ -237,19 +233,6 @@
                         data-gf-bulk-deposit-taken="false">{% translate "No" %}</button>
             </div>
             <div class="input-group input-group-sm w-auto">
-                <input type="number"
-                       id="gf-bulk-profit"
-                       class="form-control gf-bulk-profit-input"
-                       min="0"
-                       max="999.99"
-                       step="0.01"
-                       placeholder="{% translate 'Profit %' %}"
-                       aria-label="{% translate 'Bulk Profit %' %}" />
-                <button type="button"
-                        class="btn btn-primary"
-                        id="gf-bulk-profit-apply">{% translate "Apply" %}</button>
-            </div>
-            <div class="input-group input-group-sm w-auto">
                 <select id="gf-bulk-status"
                         class="form-select"
                         aria-label="{% translate 'Bulk Status' %}">
@@ -299,8 +282,6 @@
                     <th class="text-start">{% translate "ETA" %}</th>
                     <th class="text-start">{% translate "Delivery Date" %}</th>
                     <th class="text-end" title="{% translate 'Time to Complete' %}">{% translate "Time to Complete" %}</th>
-                    <th class="text-end">{% translate "Profit %" %}</th>
-                    <th class="text-end">{% translate "Profit" %}</th>
                     <th class="text-start">{% translate "System" %}</th>
                     <th class="text-start">{% translate "Notes" %}</th>
                 </tr>
@@ -376,29 +357,19 @@
                                        step="0.01"
                                        value="0" />
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-6">
                                 <label for="gf-create-system" class="form-label">{% translate "Delivery System" %}</label>
                                 <select id="gf-create-system" class="form-select form-select-sm" required>
                                     {% for ds in delivery_systems %}<option value="{{ ds.id }}">{{ ds.name }}</option>{% endfor %}
                                 </select>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-6">
                                 <label for="gf-create-status" class="form-label">{% translate "Status" %}</label>
                                 <select id="gf-create-status" class="form-select form-select-sm">
                                     {% for value, label in all_status_choices %}
                                         <option value="{{ value }}" {% if value == 25 %}selected{% endif %}>{{ label }}</option>
                                     {% endfor %}
                                 </select>
-                            </div>
-                            <div class="col-md-4">
-                                <label for="gf-create-profit" class="form-label">{% translate "Profit %" %}</label>
-                                <input type="number"
-                                       class="form-control form-control-sm"
-                                       id="gf-create-profit"
-                                       min="0"
-                                       max="999.99"
-                                       step="0.01"
-                                       value="{{ default_profit_percent }}" />
                             </div>
                             <div class="col-md-4">
                                 <label for="gf-create-order-date" class="form-label">{% translate "Order Date" %}</label>
@@ -441,7 +412,6 @@
                                 <div class="d-flex flex-wrap gap-3 small text-muted border-top pt-2">
                                     <span>{% translate "Total" %}: <strong id="gf-create-preview-total" class="gf-num">0.00 ISK</strong></span>
                                     <span>{% translate "Remaining" %}: <strong id="gf-create-preview-remaining" class="gf-num">0.00 ISK</strong></span>
-                                    <span>{% translate "Profit" %}: <strong id="gf-create-preview-profit" class="gf-num text-success">0.00 ISK</strong></span>
                                 </div>
                             </div>
                         </div>

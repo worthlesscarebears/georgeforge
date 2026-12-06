@@ -79,15 +79,12 @@
             gettextMsg("Delivery date updated successfully"),
         orderDepositTakenUpdated: () =>
             gettextMsg("Deposit status updated successfully"),
-        orderProfitUpdated: () => gettextMsg("Profit % updated successfully"),
         orderNotesUpdated: () => gettextMsg("Notes updated successfully"),
         orderBulkUpdated: (p) => gettextMsg("Updated %(count)s order(s)", p),
         orderCreated: () => gettextMsg("Order created successfully"),
         orderNumberInvalid: () =>
             gettextMsg("Valid non-negative number is required"),
         orderQuantityInvalid: () => gettextMsg("Quantity must be at least 1"),
-        orderProfitInvalid: () =>
-            gettextMsg("Profit % must be between 0 and 999.99"),
         orderDays: () => gettextMsg("Days"),
         orderReq: () => gettextMsg("Req"),
         orderInStore: () => gettextMsg("In store"),

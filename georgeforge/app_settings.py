@@ -42,8 +42,3 @@ GEORGEFORGE_ORDER_DEPOSIT_INSTRUCTIONS = getattr(
 GEORGEFORGE_MANAGER_ORDER_CHARACTER_ID = getattr(
     settings, "GEORGEFORGE_MANAGER_ORDER_CHARACTER_ID", 2124621080
 )
-
-# Default profit margin percentage applied to newly created orders (None to leave blank)
-GEORGEFORGE_DEFAULT_PROFIT_PERCENT = getattr(
-    settings, "GEORGEFORGE_DEFAULT_PROFIT_PERCENT", 10
-)

@@ -532,16 +532,6 @@ class Order(models.Model):
         help_text=_("Whether the deposit has been reconciled from the Master wallet"),
     )
 
-    profit_percent = models.DecimalField(
-        _("Profit %"),
-        max_digits=5,
-        decimal_places=2,
-        null=True,
-        blank=True,
-        validators=[MinValueValidator(Decimal("0"))],
-        help_text=_("Profit margin percentage for this order"),
-    )
-
     @property
     def subtotal(self) -> Decimal:
         """Pre-discount line subtotal (Price per Hull x Quantity)."""
@@ -562,15 +552,6 @@ class Order(models.Model):
         if self.status == self.OrderStatus.REJECTED:
             return Decimal("0.00")
         return self.totalcost - self.paid
-
-    @property
-    def profit_amount(self) -> Decimal:
-        """Profit in ISK (Total x Profit %; 0 when Rejected or unset)."""
-        if self.status == self.OrderStatus.REJECTED or self.profit_percent is None:
-            return Decimal("0.00")
-        return (self.totalcost * self.profit_percent / Decimal("100")).quantize(
-            Decimal("0.01"), rounding=ROUND_DOWN
-        )
 
     @property
     def time_to_complete(self) -> int | None:
