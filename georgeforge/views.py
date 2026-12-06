@@ -6,6 +6,7 @@ import itertools
 import json
 import logging
 import uuid
+from datetime import date, datetime, time
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from operator import attrgetter
 
@@ -17,11 +18,23 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.handlers.wsgi import WSGIRequest
-from django.db.models import Q
+from django.db.models import (
+    Case,
+    Count,
+    DecimalField,
+    ExpressionWrapper,
+    F,
+    Q,
+    Sum,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.template.defaultfilters import pluralize
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.http import require_GET, require_POST
 
@@ -29,7 +42,7 @@ from django.views.decorators.http import require_GET, require_POST
 from allianceauth.eveonline.models import EveCharacter
 
 # Alliance Auth (External Libs)
-from eve_sde.models import ItemType
+from eve_sde.models import ItemGroup, ItemType
 
 # George Forge
 from georgeforge.forms import BulkImportStoreItemsForm
@@ -60,11 +73,50 @@ CHECKOUT_SESSION_KEY = "georgeforge_checkout"
 
 ORDER_SELECT_RELATED = (
     "user__profile__main_character",
-    "eve_type",
+    "eve_type__group",
     "deliverysystem",
     "voucher_code",
     "affiliation_discount",
 )
+
+ISK_DECIMAL_FIELD = DecimalField(max_digits=25, decimal_places=2)
+PROFIT_PERCENT_PRESETS = ["0", "1", "5", "10", "12"]
+
+
+def _default_profit_percent() -> Decimal | None:
+    """Parse app_settings.GEORGEFORGE_DEFAULT_PROFIT_PERCENT to a Decimal or None."""
+    raw = app_settings.GEORGEFORGE_DEFAULT_PROFIT_PERCENT
+    if raw is None or raw == "":
+        return None
+    try:
+        val = Decimal(str(raw))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not val.is_finite() or val < Decimal("0"):
+        return None
+    return val.quantize(Decimal("0.01"))
+
+
+def _parse_iso_date(raw: str | None) -> date | None:
+    """Parse a YYYY-MM-DD date string, returning None when blank or invalid."""
+    if not raw:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _order_date_iso(dt: datetime | None) -> str:
+    """Return a YYYY-MM-DD string for an Order.created_at timestamp."""
+    if dt is None:
+        return ""
+    if timezone.is_aware(dt):
+        dt = timezone.localtime(dt)
+    return dt.date().isoformat()
 
 
 @login_required
@@ -569,17 +621,24 @@ def _create_orders(
     order_user = order_user or request.user
 
     cart_session_id = str(uuid.uuid4())
+    default_profit = _default_profit_percent()
     orders = []
 
     for line in lines:
         line_total = line["line_total"]
         allocation = line.get("discount_amount", Decimal("0"))
+        effective_total = line_total - allocation
+        line_profit = (
+            Decimal("0.00")
+            if effective_total <= 0 and default_profit is not None
+            else default_profit
+        )
 
         orders.append(
             Order.objects.create(
                 user=order_user,
                 price=line["for_sale"].price,
-                totalcost=line_total - allocation,
+                totalcost=effective_total,
                 deposit=_line_deposit(line),
                 # only a line that actually took a discount has a "before" price
                 original_price=line_total if allocation > 0 else None,
@@ -594,6 +653,7 @@ def _create_orders(
                 quantity=line["quantity"],
                 estimated_delivery_date="",
                 cart_session_id=cart_session_id,
+                profit_percent=line_profit,
             )
         )
 
@@ -809,31 +869,209 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
     :param request: WSGIRequest:
 
     """
+    order_group_ids = set(
+        Order.objects.values_list("eve_type__group_id", flat=True).distinct()
+    )
+    store_group_ids = set(
+        ForSale.objects.values_list("eve_type__group_id", flat=True).distinct()
+    )
+    group_ids = {gid for gid in (order_group_ids | store_group_ids) if gid is not None}
+    item_groups = list(
+        ItemGroup.objects.filter(id__in=group_ids).order_by("name").values("id", "name")
+    )
+
+    delivery_systems = [
+        {"id": ds.system_id, "name": ds.friendly}
+        for ds in DeliverySystem.objects.filter(enabled=True)
+        .select_related("system")
+        .order_by("system__name")
+    ]
+    _target_user, manager_character_name, _manager_error = _manager_order_target()
+    default_profit = _default_profit_percent()
+
+    all_status_choices = [(v, str(lbl)) for v, lbl in Order.OrderStatus.choices]
+    active_status_choices = [
+        (v, str(lbl))
+        for v, lbl in Order.OrderStatus.choices
+        if v < Order.OrderStatus.DELIVERED
+    ]
+    completed_status_choices = [
+        (v, str(lbl))
+        for v, lbl in Order.OrderStatus.choices
+        if v >= Order.OrderStatus.DELIVERED
+    ]
+
     context = {
-        "active_status_choices": [
-            (v, str(lbl))
-            for v, lbl in Order.OrderStatus.choices
-            if v < Order.OrderStatus.DELIVERED
-        ],
-        "completed_status_choices": [
-            (v, str(lbl))
-            for v, lbl in Order.OrderStatus.choices
-            if v >= Order.OrderStatus.DELIVERED
-        ],
+        "all_status_choices": all_status_choices,
+        "active_status_choices": active_status_choices,
+        "completed_status_choices": completed_status_choices,
+        "item_groups": item_groups,
+        "delivery_systems": delivery_systems,
+        "profit_presets": PROFIT_PERCENT_PRESETS,
+        "default_profit_percent": (
+            f"{default_profit.normalize():f}" if default_profit is not None else ""
+        ),
+        "manager_character_name": manager_character_name,
         "orders_meta": {
             "statuses": [
                 {"value": v, "label": str(lbl)} for v, lbl in Order.OrderStatus.choices
             ],
-            "deliverySystems": [
-                {"id": ds.system_id, "name": ds.friendly}
-                for ds in DeliverySystem.objects.filter(enabled=True)
-                .select_related("system")
-                .order_by("system__name")
-            ],
+            "deliverySystems": delivery_systems,
+            "itemGroups": item_groups,
+            "profitPresets": PROFIT_PERCENT_PRESETS,
+            "defaultProfitPercent": (
+                f"{default_profit.normalize():f}" if default_profit is not None else ""
+            ),
+            "managerCharacterName": manager_character_name or "",
         },
     }
 
     return render(request, "georgeforge/views/all_orders.html", context)
+
+
+def _compute_orders_summary(qs) -> tuple[int, dict]:
+    """Compute filtered row count and spreadsheet-style KPI totals in one query.
+
+    Rejected/Cancelled orders contribute 0 to value, paid, remaining, and profit
+    to mirror spreadsheet totals.
+    """
+    non_rejected = ~Q(status=Order.OrderStatus.REJECTED)
+    zero = Value(Decimal("0.00"), output_field=ISK_DECIMAL_FIELD)
+    agg = qs.aggregate(
+        _filtered_count=Count("id"),
+        order_count=Count("id", filter=non_rejected),
+        total_units=Coalesce(Sum("quantity", filter=non_rejected), Value(0)),
+        total_value=Coalesce(
+            Sum(
+                Case(
+                    When(non_rejected, then=F("totalcost")),
+                    default=zero,
+                    output_field=ISK_DECIMAL_FIELD,
+                )
+            ),
+            zero,
+        ),
+        total_paid=Coalesce(
+            Sum(
+                Case(
+                    When(non_rejected, then=F("paid")),
+                    default=zero,
+                    output_field=ISK_DECIMAL_FIELD,
+                )
+            ),
+            zero,
+        ),
+        total_remaining=Coalesce(
+            Sum(
+                Case(
+                    When(non_rejected, then=F("totalcost") - F("paid")),
+                    default=zero,
+                    output_field=ISK_DECIMAL_FIELD,
+                )
+            ),
+            zero,
+        ),
+        total_profit=Coalesce(
+            Sum(
+                Case(
+                    When(
+                        non_rejected & Q(profit_percent__isnull=False),
+                        then=ExpressionWrapper(
+                            F("totalcost")
+                            * F("profit_percent")
+                            / Value(Decimal("100")),
+                            output_field=ISK_DECIMAL_FIELD,
+                        ),
+                    ),
+                    default=zero,
+                    output_field=ISK_DECIMAL_FIELD,
+                )
+            ),
+            zero,
+        ),
+    )
+
+    def _fmt_dec(val) -> str:
+        dec = Decimal(val or 0).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        return str(dec)
+
+    summary = {
+        "order_count": int(agg["order_count"] or 0),
+        "total_units": int(agg["total_units"] or 0),
+        "total_value": _fmt_dec(agg["total_value"]),
+        "total_paid": _fmt_dec(agg["total_paid"]),
+        "total_remaining": _fmt_dec(agg["total_remaining"]),
+        "total_profit": _fmt_dec(agg["total_profit"]),
+    }
+    return int(agg["_filtered_count"] or 0), summary
+
+
+def _serialize_order_row(order: Order, *, is_admin: bool) -> dict:
+    """Serialize an Order instance into the DataTables JSON row shape."""
+    main_character = getattr(
+        getattr(order.user, "profile", None), "main_character", None
+    )
+    main_char_name = (
+        main_character.character_name if main_character else order.user.username
+    )
+    if order.voucher_code:
+        discount_label = order.voucher_code.code
+    elif order.affiliation_discount:
+        discount_label = order.affiliation_discount.name
+    else:
+        discount_label = ""
+
+    group = getattr(order.eve_type, "group", None)
+    profit_pct_str = (
+        f"{order.profit_percent.normalize():f}"
+        if order.profit_percent is not None
+        else ""
+    )
+
+    row = {
+        "id": order.id,
+        "created_at": _order_date_iso(order.created_at),
+        "character_name": main_char_name,
+        "eve_type_id": order.eve_type_id,
+        "eve_type_name": order.eve_type.name,
+        "group_id": order.eve_type.group_id,
+        "group_name": group.name if group else "",
+        "icon_url": evetype_icon_url(order.eve_type_id),
+        "pip_url": evetype_pip_url(order.eve_type.meta_group_id_raw),
+        "quantity": order.quantity,
+        "delivery_system_id": order.deliverysystem_id,
+        "delivery_system_name": order.deliverysystem.name,
+        "price": str(order.price),
+        "subtotal": str(order.subtotal),
+        "paid": str(order.paid),
+        "totalcost": str(order.totalcost),
+        "effective_total": str(order.effective_total),
+        "deposit": str(order.deposit),
+        "deposit_taken_from_master": bool(order.deposit_taken_from_master),
+        "remaining": str(order.remaining),
+        "discount_amount": str(order.discount_amount),
+        "discount_label": discount_label,
+        "status": order.status,
+        "status_display": str(order.get_status_display()),
+        "estimated_delivery_date": order.estimated_delivery_date,
+        "delivered_at": order.delivered_at.isoformat() if order.delivered_at else "",
+        "time_to_complete": order.time_to_complete,
+        "profit_percent": profit_pct_str,
+        "profit_amount": str(order.profit_amount),
+        "notes": order.notes if is_admin else "",
+        "cart_session_id": order.cart_session_id,
+    }
+    if is_admin:
+        row["urls"] = {
+            "status": reverse("georgeforge:order_update_status", args=[order.id]),
+            "paid": reverse("georgeforge:order_update_paid", args=[order.id]),
+            "quantity": reverse("georgeforge:order_update_quantity", args=[order.id]),
+            "system": reverse("georgeforge:order_update_system", args=[order.id]),
+            "estimated_date": reverse(
+                "georgeforge:order_update_estimated_date", args=[order.id]
+            ),
+        }
+    return row
 
 
 @login_required
@@ -851,7 +1089,7 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         return JsonResponse({"error": str(_("Invalid scope"))}, status=400)
 
     bucket = request.GET.get("bucket", "")
-    if bucket not in ("active", "completed"):
+    if bucket not in ("active", "completed", "all"):
         return JsonResponse({"error": str(_("Invalid bucket"))}, status=400)
 
     base_qs = Order.objects.select_related(*ORDER_SELECT_RELATED)
@@ -859,10 +1097,8 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         base_qs = base_qs.filter(user=request.user)
     if bucket == "active":
         base_qs = base_qs.filter(status__lt=Order.OrderStatus.DELIVERED)
-    else:
+    elif bucket == "completed":
         base_qs = base_qs.filter(status__gte=Order.OrderStatus.DELIVERED)
-
-    records_total = base_qs.count()
 
     filtered_qs = base_qs
     has_filter = False
@@ -877,11 +1113,69 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
             filtered_qs = filtered_qs.filter(status=status_filter)
             has_filter = True
 
+    if scope == "all":
+        group_filter_raw = (request.GET.get("group_filter") or "").strip()
+        if group_filter_raw:
+            try:
+                group_filter = int(group_filter_raw)
+            except ValueError:
+                group_filter = None
+            if group_filter is not None:
+                filtered_qs = filtered_qs.filter(eve_type__group_id=group_filter)
+                has_filter = True
+
+        deposit_master_raw = (
+            (request.GET.get("deposit_master_filter") or "").strip().lower()
+        )
+        if deposit_master_raw == "yes":
+            filtered_qs = filtered_qs.filter(deposit_taken_from_master=True)
+            has_filter = True
+        elif deposit_master_raw == "no":
+            filtered_qs = filtered_qs.filter(deposit_taken_from_master=False)
+            has_filter = True
+
+        profit_filter_raw = (request.GET.get("profit_percent_filter") or "").strip()
+        if profit_filter_raw:
+            if profit_filter_raw.lower() == "unset":
+                filtered_qs = filtered_qs.filter(profit_percent__isnull=True)
+                has_filter = True
+            else:
+                try:
+                    profit_val = Decimal(profit_filter_raw.rstrip("%").strip())
+                except InvalidOperation:
+                    profit_val = None
+                if profit_val is not None and profit_val.is_finite():
+                    filtered_qs = filtered_qs.filter(profit_percent=profit_val)
+                    has_filter = True
+
+        order_date_from = _parse_iso_date(request.GET.get("order_date_from"))
+        if order_date_from is not None:
+            start_dt = timezone.make_aware(datetime.combine(order_date_from, time.min))
+            filtered_qs = filtered_qs.filter(created_at__gte=start_dt)
+            has_filter = True
+
+        order_date_to = _parse_iso_date(request.GET.get("order_date_to"))
+        if order_date_to is not None:
+            end_dt = timezone.make_aware(datetime.combine(order_date_to, time.max))
+            filtered_qs = filtered_qs.filter(created_at__lte=end_dt)
+            has_filter = True
+
+        delivery_date_from = _parse_iso_date(request.GET.get("delivery_date_from"))
+        if delivery_date_from is not None:
+            filtered_qs = filtered_qs.filter(delivered_at__gte=delivery_date_from)
+            has_filter = True
+
+        delivery_date_to = _parse_iso_date(request.GET.get("delivery_date_to"))
+        if delivery_date_to is not None:
+            filtered_qs = filtered_qs.filter(delivered_at__lte=delivery_date_to)
+            has_filter = True
+
     search_value = (request.GET.get("search[value]") or "").strip()
     if search_value:
         has_filter = True
         search_q = (
             Q(eve_type__name__icontains=search_value)
+            | Q(eve_type__group__name__icontains=search_value)
             | Q(deliverysystem__name__icontains=search_value)
             | Q(estimated_delivery_date__icontains=search_value)
         )
@@ -899,15 +1193,21 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
             search_q |= Q(status__in=matching_statuses)
 
         if scope == "all":
-            search_q |= Q(
-                user__profile__main_character__character_name__icontains=search_value
-            ) | Q(user__username__icontains=search_value)
-            if bucket == "active":
-                search_q |= Q(notes__icontains=search_value)
+            search_q |= (
+                Q(user__profile__main_character__character_name__icontains=search_value)
+                | Q(user__username__icontains=search_value)
+                | Q(notes__icontains=search_value)
+            )
 
         filtered_qs = filtered_qs.filter(search_q)
 
-    records_filtered = filtered_qs.count() if has_filter else records_total
+    summary = None
+    if scope == "all":
+        records_filtered, summary = _compute_orders_summary(filtered_qs)
+        records_total = base_qs.count() if has_filter else records_filtered
+    else:
+        records_total = base_qs.count()
+        records_filtered = filtered_qs.count() if has_filter else records_total
 
     try:
         draw = int(request.GET.get("draw", 1))
@@ -926,12 +1226,23 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
 
     sort_field_map = {
         "id": "id",
+        "created_at": "created_at",
         "eve_type_name": "eve_type__name",
+        "group_name": "eve_type__group__name",
         "quantity": "quantity",
         "delivery_system_name": "deliverysystem__name",
+        "price": "price",
+        "subtotal": "_sort_subtotal",
+        "totalcost": "totalcost",
+        "effective_total": "_sort_effective_total",
         "paid": "paid",
+        "deposit_taken_from_master": "deposit_taken_from_master",
+        "remaining": "_sort_remaining",
         "status": "status",
         "estimated_delivery_date": "estimated_delivery_date",
+        "delivered_at": "delivered_at",
+        "profit_percent": "profit_percent",
+        "profit_amount": "_sort_profit_amount",
     }
     if scope == "all":
         sort_field_map["character_name"] = (
@@ -939,13 +1250,23 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         )
         positional_columns = [
             "id",
+            "created_at",
             "character_name",
             "eve_type_name",
+            "group_name",
             "quantity",
             "delivery_system_name",
+            "price",
+            "subtotal",
+            "effective_total",
             "paid",
+            "deposit_taken_from_master",
+            "remaining",
             "status",
             "estimated_delivery_date",
+            "delivered_at",
+            "profit_percent",
+            "profit_amount",
         ]
     else:
         positional_columns = [
@@ -959,6 +1280,7 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         ]
 
     order_by_fields = []
+    annotations_needed = set()
     order_idx = 0
     while True:
         col_param = request.GET.get(f"order[{order_idx}][column]")
@@ -978,8 +1300,47 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
 
         db_field = sort_field_map.get(col_key)
         if db_field:
+            if db_field.startswith("_sort_"):
+                annotations_needed.add(db_field)
             prefix = "-" if direction == "desc" else ""
             order_by_fields.append(f"{prefix}{db_field}")
+
+    if annotations_needed:
+        non_rejected = ~Q(status=Order.OrderStatus.REJECTED)
+        zero = Value(Decimal("0.00"), output_field=ISK_DECIMAL_FIELD)
+        ann = {}
+        if "_sort_subtotal" in annotations_needed:
+            ann["_sort_subtotal"] = Coalesce(
+                F("original_price"),
+                ExpressionWrapper(
+                    F("price") * F("quantity"), output_field=ISK_DECIMAL_FIELD
+                ),
+            )
+        if "_sort_effective_total" in annotations_needed:
+            ann["_sort_effective_total"] = Case(
+                When(non_rejected, then=F("totalcost")),
+                default=zero,
+                output_field=ISK_DECIMAL_FIELD,
+            )
+        if "_sort_remaining" in annotations_needed:
+            ann["_sort_remaining"] = Case(
+                When(non_rejected, then=F("totalcost") - F("paid")),
+                default=zero,
+                output_field=ISK_DECIMAL_FIELD,
+            )
+        if "_sort_profit_amount" in annotations_needed:
+            ann["_sort_profit_amount"] = Case(
+                When(
+                    non_rejected & Q(profit_percent__isnull=False),
+                    then=ExpressionWrapper(
+                        F("totalcost") * F("profit_percent") / Value(Decimal("100")),
+                        output_field=ISK_DECIMAL_FIELD,
+                    ),
+                ),
+                default=zero,
+                output_field=ISK_DECIMAL_FIELD,
+            )
+        filtered_qs = filtered_qs.annotate(**ann)
 
     if not order_by_fields:
         order_by_fields = ["-id"]
@@ -987,63 +1348,19 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         order_by_fields.append("-id")
 
     page = filtered_qs.order_by(*order_by_fields)[start : start + length]
-    include_admin_active = scope == "all" and bucket == "active"
+    is_admin = scope == "all"
+    data = [_serialize_order_row(order, is_admin=is_admin) for order in page]
 
-    data = []
-    for order in page:
-        main_character = getattr(
-            getattr(order.user, "profile", None), "main_character", None
-        )
-        main_char_name = (
-            main_character.character_name if main_character else order.user.username
-        )
-        if order.voucher_code:
-            discount_label = order.voucher_code.code
-        elif order.affiliation_discount:
-            discount_label = order.affiliation_discount.name
-        else:
-            discount_label = ""
+    response_payload = {
+        "draw": draw,
+        "recordsTotal": records_total,
+        "recordsFiltered": records_filtered,
+        "data": data,
+    }
+    if summary is not None:
+        response_payload["summary"] = summary
 
-        row = {
-            "id": order.id,
-            "character_name": main_char_name,
-            "eve_type_id": order.eve_type_id,
-            "eve_type_name": order.eve_type.name,
-            "icon_url": evetype_icon_url(order.eve_type_id),
-            "pip_url": evetype_pip_url(order.eve_type.meta_group_id_raw),
-            "quantity": order.quantity,
-            "delivery_system_id": order.deliverysystem_id,
-            "delivery_system_name": order.deliverysystem.name,
-            "paid": str(order.paid),
-            "totalcost": str(order.totalcost),
-            "deposit": str(order.deposit),
-            "discount_amount": str(order.discount_amount),
-            "discount_label": discount_label,
-            "status": order.status,
-            "status_display": str(order.get_status_display()),
-            "estimated_delivery_date": order.estimated_delivery_date,
-            "notes": order.notes if include_admin_active else "",
-            "cart_session_id": order.cart_session_id,
-        }
-        if include_admin_active:
-            row["urls"] = {
-                "status": reverse("georgeforge:order_update_status", args=[order.id]),
-                "paid": reverse("georgeforge:order_update_paid", args=[order.id]),
-                "system": reverse("georgeforge:order_update_system", args=[order.id]),
-                "estimated_date": reverse(
-                    "georgeforge:order_update_estimated_date", args=[order.id]
-                ),
-            }
-        data.append(row)
-
-    return JsonResponse(
-        {
-            "draw": draw,
-            "recordsTotal": records_total,
-            "recordsFiltered": records_filtered,
-            "data": data,
-        }
-    )
+    return JsonResponse(response_payload)
 
 
 @login_required
