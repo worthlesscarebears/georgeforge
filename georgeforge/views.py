@@ -16,8 +16,10 @@ from django_celery_beat.models import CrontabSchedule, PeriodicTask
 # Django
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
+from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.handlers.wsgi import WSGIRequest
+from django.db import transaction
 from django.db.models import (
     Case,
     Count,
@@ -923,6 +925,12 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
                 f"{default_profit.normalize():f}" if default_profit is not None else ""
             ),
             "managerCharacterName": manager_character_name or "",
+            "urls": {
+                "create": reverse("georgeforge:order_create"),
+                "bulkUpdate": reverse("georgeforge:order_bulk_update"),
+                "lookupItems": reverse("georgeforge:order_lookup_items"),
+                "lookupUsers": reverse("georgeforge:order_lookup_users"),
+            },
         },
     }
 
@@ -1066,10 +1074,24 @@ def _serialize_order_row(order: Order, *, is_admin: bool) -> dict:
             "status": reverse("georgeforge:order_update_status", args=[order.id]),
             "paid": reverse("georgeforge:order_update_paid", args=[order.id]),
             "quantity": reverse("georgeforge:order_update_quantity", args=[order.id]),
+            "price": reverse("georgeforge:order_update_price", args=[order.id]),
             "system": reverse("georgeforge:order_update_system", args=[order.id]),
             "estimated_date": reverse(
                 "georgeforge:order_update_estimated_date", args=[order.id]
             ),
+            "created_at": reverse(
+                "georgeforge:order_update_created_at", args=[order.id]
+            ),
+            "delivered_at": reverse(
+                "georgeforge:order_update_delivered_at", args=[order.id]
+            ),
+            "deposit_taken": reverse(
+                "georgeforge:order_update_deposit_taken", args=[order.id]
+            ),
+            "profit_percent": reverse(
+                "georgeforge:order_update_profit_percent", args=[order.id]
+            ),
+            "notes": reverse("georgeforge:order_update_notes", args=[order.id]),
         }
     return row
 
@@ -1363,39 +1385,30 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
     return JsonResponse(response_payload)
 
 
-@login_required
-@permission_required("georgeforge.manage_store")
-@require_POST
-def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
-    """AJAX endpoint to update order status
+def _recalculate_order_totals(order: Order) -> None:
+    """Recalculate line total, discount cap, and required deposit cap."""
+    line_total = (order.price * order.quantity).quantize(
+        Decimal("0.01"), rounding=ROUND_DOWN
+    )
+    if order.discount_amount > 0:
+        order.discount_amount = min(order.discount_amount, line_total)
+        order.original_price = line_total
+        order.totalcost = line_total - order.discount_amount
+    else:
+        order.original_price = None
+        order.totalcost = line_total
+    # a smaller total must not leave the required deposit above the order total
+    order.deposit = min(order.deposit, order.totalcost)
 
-    :param request: WSGIRequest:
-    :param order_id: Order ID:
-    :return: JsonResponse:
 
-    """
-    try:
-        order = Order.objects.get(id=order_id)
-    except Order.DoesNotExist:
-        return JsonResponse(
-            {"success": False, "error": str(_("Order not found"))}, status=404
-        )
-
-    try:
-        status = int(request.POST.get("value"))
-    except (ValueError, TypeError):
-        return JsonResponse(
-            {"success": False, "error": str(_("Invalid status value"))}, status=400
-        )
-
-    if status not in dict(Order.OrderStatus.choices).keys():
-        return JsonResponse(
-            {"success": False, "error": str(_("Not a valid status"))}, status=400
-        )
-
+def _apply_status_transition(order: Order, status: int) -> list[dict]:
+    """Apply a status change to an order, handling delivery date, invoices, and DMs."""
     old_status = order.status
     order.status = status
+    if status == Order.OrderStatus.DELIVERED and order.delivered_at is None:
+        order.delivered_at = timezone.localdate()
     order.save()
+
     updated_orders = [
         {"pk": order.pk, "status": status, "display": str(order.get_status_display())}
     ]
@@ -1431,6 +1444,74 @@ def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
                 # no-op if nothing is left awaiting a deposit.
                 send_order_invoice(order)
 
+    return updated_orders
+
+
+def _parse_bool_value(raw) -> tuple[bool | None, str | None]:
+    """Parse an inline/bulk boolean string or JSON bool."""
+    if isinstance(raw, bool):
+        return raw, None
+    if raw is None:
+        return None, str(_("Invalid boolean value"))
+    text = str(raw).strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return True, None
+    if text in {"0", "false", "no", "off", ""}:
+        return False, None
+    return None, str(_("Invalid boolean value"))
+
+
+def _parse_profit_percent(raw) -> tuple[Decimal | None, str | None]:
+    """Parse an optional non-negative profit percentage (0..999.99)."""
+    if raw is None:
+        return None, None
+    text = str(raw).strip().rstrip("%").strip()
+    if text == "":
+        return None, None
+    try:
+        val = Decimal(text)
+    except (InvalidOperation, ValueError, TypeError):
+        return None, str(_("Invalid profit percentage"))
+    if not val.is_finite():
+        return None, str(_("Invalid profit percentage"))
+    if val < Decimal("0") or val > Decimal("999.99"):
+        return None, str(_("Profit percentage must be between 0 and 999.99"))
+    return val.quantize(Decimal("0.01")), None
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_POST
+def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
+    """AJAX endpoint to update order status
+
+    :param request: WSGIRequest:
+    :param order_id: Order ID:
+    :return: JsonResponse:
+
+    """
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
+
+    try:
+        status = int(request.POST.get("value"))
+    except (ValueError, TypeError):
+        return JsonResponse(
+            {"success": False, "error": str(_("Invalid status value"))}, status=400
+        )
+
+    if status not in dict(Order.OrderStatus.choices).keys():
+        return JsonResponse(
+            {"success": False, "error": str(_("Not a valid status"))}, status=400
+        )
+
+    old_status = order.status
+    updated_orders = _apply_status_transition(order, status)
+
     logger.info(
         f"Updated order {order_id} status from {old_status} to {status} by {request.user}"
     )
@@ -1441,6 +1522,7 @@ def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
             "pk": order_id,
             "newValue": status,
             "display": str(order.get_status_display()),
+            "deliveredAt": order.delivered_at.isoformat() if order.delivered_at else "",
             "updatedOrders": updated_orders,
         }
     )
@@ -1450,7 +1532,7 @@ def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
 @permission_required("georgeforge.manage_store")
 @require_POST
 def order_update_paid(request: WSGIRequest, order_id: int) -> JsonResponse:
-    """AJAX endpoint to update order paid amount
+    """AJAX endpoint to update order paid/deposit received amount
 
     :param request: WSGIRequest:
     :param order_id: Order ID:
@@ -1496,6 +1578,7 @@ def order_update_paid(request: WSGIRequest, order_id: int) -> JsonResponse:
             "paid": str(order.paid),
             "totalcost": str(order.totalcost),
             "deposit": str(order.deposit),
+            "remaining": str(order.remaining),
         }
     )
 
@@ -1531,14 +1614,682 @@ def order_update_quantity(request: WSGIRequest, order_id: int) -> JsonResponse:
         )
 
     order.quantity = quantity
-    order.totalcost = order.price * quantity
-    # a smaller quantity must not leave the deposit above the order total
-    order.deposit = min(order.deposit, order.totalcost)
+    _recalculate_order_totals(order)
     order.save()
 
     logger.info(f"Updated order {order_id} quantity to {quantity} by {request.user}")
 
-    return JsonResponse({"success": True, "pk": order_id, "newValue": quantity})
+    return JsonResponse(
+        {
+            "success": True,
+            "pk": order_id,
+            "newValue": quantity,
+            "subtotal": str(order.subtotal),
+            "totalcost": str(order.totalcost),
+            "remaining": str(order.remaining),
+            "profitAmount": str(order.profit_amount),
+        }
+    )
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_POST
+def order_update_price(request: WSGIRequest, order_id: int) -> JsonResponse:
+    """AJAX endpoint to update order unit price (price per hull)."""
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
+
+    raw_value = request.POST.get("value")
+    try:
+        price = Decimal(raw_value.replace(",", "").strip())
+    except (InvalidOperation, AttributeError, TypeError):
+        return JsonResponse(
+            {"success": False, "error": str(_("Invalid price"))}, status=400
+        )
+
+    if not price.is_finite() or price < Decimal("0"):
+        return JsonResponse(
+            {"success": False, "error": str(_("Price cannot be negative"))}, status=400
+        )
+
+    order.price = price.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+    _recalculate_order_totals(order)
+    order.save()
+
+    logger.info(f"Updated order {order_id} price to {order.price} by {request.user}")
+
+    return JsonResponse(
+        {
+            "success": True,
+            "pk": order_id,
+            "newValue": str(order.price),
+            "subtotal": str(order.subtotal),
+            "totalcost": str(order.totalcost),
+            "remaining": str(order.remaining),
+            "profitAmount": str(order.profit_amount),
+        }
+    )
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_POST
+def order_update_created_at(request: WSGIRequest, order_id: int) -> JsonResponse:
+    """AJAX endpoint to update order date (created_at)."""
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
+
+    parsed_date = _parse_iso_date(request.POST.get("value"))
+    if parsed_date is None:
+        return JsonResponse(
+            {"success": False, "error": str(_("Invalid order date"))}, status=400
+        )
+
+    existing_dt = order.created_at
+    if existing_dt is not None:
+        local_dt = (
+            timezone.localtime(existing_dt)
+            if timezone.is_aware(existing_dt)
+            else existing_dt
+        )
+        time_part = local_dt.time()
+    else:
+        time_part = time.min
+
+    order.created_at = timezone.make_aware(datetime.combine(parsed_date, time_part))
+    order.save(update_fields=["created_at"])
+
+    logger.info(
+        f"Updated order {order_id} order date to {parsed_date} by {request.user}"
+    )
+
+    return JsonResponse(
+        {
+            "success": True,
+            "pk": order_id,
+            "newValue": parsed_date.isoformat(),
+            "timeToComplete": order.time_to_complete,
+        }
+    )
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_POST
+def order_update_delivered_at(request: WSGIRequest, order_id: int) -> JsonResponse:
+    """AJAX endpoint to update order delivery date (delivered_at)."""
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
+
+    raw_value = (request.POST.get("value") or "").strip()
+    if raw_value == "":
+        order.delivered_at = None
+    else:
+        parsed_date = _parse_iso_date(raw_value)
+        if parsed_date is None:
+            return JsonResponse(
+                {"success": False, "error": str(_("Invalid delivery date"))},
+                status=400,
+            )
+        order.delivered_at = parsed_date
+
+    order.save(update_fields=["delivered_at"])
+
+    logger.info(
+        f"Updated order {order_id} delivery date to {order.delivered_at} by {request.user}"
+    )
+
+    return JsonResponse(
+        {
+            "success": True,
+            "pk": order_id,
+            "newValue": order.delivered_at.isoformat() if order.delivered_at else "",
+            "timeToComplete": order.time_to_complete,
+        }
+    )
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_POST
+def order_update_deposit_taken(request: WSGIRequest, order_id: int) -> JsonResponse:
+    """AJAX endpoint to toggle deposit_taken_from_master."""
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
+
+    parsed_bool, err = _parse_bool_value(request.POST.get("value"))
+    if err:
+        return JsonResponse({"success": False, "error": err}, status=400)
+
+    order.deposit_taken_from_master = bool(parsed_bool)
+    order.save(update_fields=["deposit_taken_from_master"])
+
+    logger.info(
+        f"Updated order {order_id} deposit_taken_from_master to "
+        f"{order.deposit_taken_from_master} by {request.user}"
+    )
+
+    return JsonResponse(
+        {
+            "success": True,
+            "pk": order_id,
+            "newValue": order.deposit_taken_from_master,
+        }
+    )
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_POST
+def order_update_profit_percent(request: WSGIRequest, order_id: int) -> JsonResponse:
+    """AJAX endpoint to update order profit percentage."""
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
+
+    parsed_pct, err = _parse_profit_percent(request.POST.get("value"))
+    if err:
+        return JsonResponse({"success": False, "error": err}, status=400)
+
+    order.profit_percent = parsed_pct
+    order.save(update_fields=["profit_percent"])
+
+    logger.info(
+        f"Updated order {order_id} profit_percent to {order.profit_percent} by {request.user}"
+    )
+
+    pct_str = (
+        f"{order.profit_percent.normalize():f}"
+        if order.profit_percent is not None
+        else ""
+    )
+    return JsonResponse(
+        {
+            "success": True,
+            "pk": order_id,
+            "newValue": pct_str,
+            "profitAmount": str(order.profit_amount),
+        }
+    )
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_POST
+def order_update_notes(request: WSGIRequest, order_id: int) -> JsonResponse:
+    """AJAX endpoint to update order notes."""
+    try:
+        order = Order.objects.get(id=order_id)
+    except Order.DoesNotExist:
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
+
+    raw_notes = request.POST.get("value")
+    if raw_notes is None:
+        raw_notes = ""
+    notes = str(raw_notes).strip()
+    if len(notes) > 4096:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": str(_("Notes cannot exceed 4096 characters")),
+            },
+            status=400,
+        )
+
+    order.notes = notes
+    order.save(update_fields=["notes"])
+
+    logger.info(f"Updated order {order_id} notes by {request.user}")
+
+    return JsonResponse(
+        {
+            "success": True,
+            "pk": order_id,
+            "newValue": order.notes,
+        }
+    )
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_POST
+def order_bulk_update(request: WSGIRequest) -> JsonResponse:
+    """Bulk update a single field across multiple selected orders."""
+    try:
+        payload = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse(
+            {"success": False, "error": str(_("Invalid JSON"))}, status=400
+        )
+
+    raw_ids = payload.get("order_ids")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return JsonResponse(
+            {"success": False, "error": str(_("Select at least one order"))},
+            status=400,
+        )
+    if len(raw_ids) > 200:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": str(_("Cannot bulk update more than 200 orders at once")),
+            },
+            status=400,
+        )
+
+    try:
+        order_ids = list({int(oid) for oid in raw_ids})
+    except (TypeError, ValueError):
+        return JsonResponse(
+            {"success": False, "error": str(_("Invalid order IDs"))}, status=400
+        )
+
+    field = (payload.get("field") or "").strip()
+    value = payload.get("value")
+    orders_qs = Order.objects.filter(id__in=order_ids)
+    orders = list(orders_qs)
+    if not orders:
+        return JsonResponse(
+            {"success": False, "error": str(_("No matching orders found"))},
+            status=404,
+        )
+
+    if field == "deposit_taken_from_master":
+        parsed_bool, err = _parse_bool_value(value)
+        if err:
+            return JsonResponse({"success": False, "error": err}, status=400)
+        updated = orders_qs.update(deposit_taken_from_master=bool(parsed_bool))
+    elif field == "profit_percent":
+        parsed_pct, err = _parse_profit_percent(value)
+        if err:
+            return JsonResponse({"success": False, "error": err}, status=400)
+        updated = orders_qs.update(profit_percent=parsed_pct)
+    elif field == "delivered_at":
+        raw_date = "" if value is None else str(value).strip()
+        if raw_date == "":
+            parsed_date = None
+        else:
+            parsed_date = _parse_iso_date(raw_date)
+            if parsed_date is None:
+                return JsonResponse(
+                    {"success": False, "error": str(_("Invalid delivery date"))},
+                    status=400,
+                )
+        updated = orders_qs.update(delivered_at=parsed_date)
+    elif field == "status":
+        try:
+            status = int(value)
+        except (TypeError, ValueError):
+            return JsonResponse(
+                {"success": False, "error": str(_("Invalid status value"))},
+                status=400,
+            )
+        if status not in dict(Order.OrderStatus.choices).keys():
+            return JsonResponse(
+                {"success": False, "error": str(_("Not a valid status"))}, status=400
+            )
+        updated_pks = set()
+        with transaction.atomic():
+            for order in orders:
+                # Re-fetch status in case a prior order in the same cart session
+                # already cascaded DEPOSIT_RECIEVED to this row.
+                order.refresh_from_db(fields=["status", "delivered_at"])
+                if order.status == status:
+                    updated_pks.add(order.pk)
+                    continue
+                for entry in _apply_status_transition(order, status):
+                    updated_pks.add(entry["pk"])
+        updated = len(updated_pks)
+    else:
+        return JsonResponse(
+            {"success": False, "error": str(_("Unsupported bulk update field"))},
+            status=400,
+        )
+
+    logger.info(f"Bulk updated {field} on {updated} order(s) by {request.user}")
+
+    return JsonResponse({"success": True, "updated": updated})
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_GET
+def order_lookup_items(request: WSGIRequest) -> JsonResponse:
+    """Autocomplete lookup for published EVE ItemTypes (prioritizing ForSale items)."""
+    q = (request.GET.get("q") or "").strip()
+    if len(q) < 2:
+        return JsonResponse({"results": []})
+
+    for_sale_map = {
+        fs.eve_type_id: fs
+        for fs in ForSale.objects.select_related("eve_type__group").filter(
+            eve_type__name__icontains=q
+        )[:25]
+    }
+    results = []
+    seen_ids = set()
+
+    for eve_type_id, fs in for_sale_map.items():
+        seen_ids.add(eve_type_id)
+        group = getattr(fs.eve_type, "group", None)
+        results.append(
+            {
+                "id": eve_type_id,
+                "name": fs.eve_type.name,
+                "group_name": group.name if group else "",
+                "default_price": str(fs.price),
+                "default_deposit": str(fs.deposit),
+                "in_store": True,
+            }
+        )
+
+    remaining = 25 - len(results)
+    if remaining > 0:
+        extra_types = (
+            ItemType.objects.select_related("group")
+            .filter(published=1, name__icontains=q)
+            .exclude(id__in=seen_ids)
+            .order_by("name")[:remaining]
+        )
+        for item in extra_types:
+            group = getattr(item, "group", None)
+            results.append(
+                {
+                    "id": item.id,
+                    "name": item.name,
+                    "group_name": group.name if group else "",
+                    "default_price": "",
+                    "default_deposit": "",
+                    "in_store": False,
+                }
+            )
+
+    return JsonResponse({"results": results})
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_GET
+def order_lookup_users(request: WSGIRequest) -> JsonResponse:
+    """Autocomplete lookup for Alliance Auth users by main character or username."""
+    q = (request.GET.get("q") or "").strip()
+    if len(q) < 2:
+        return JsonResponse({"results": []})
+
+    users = (
+        User.objects.filter(is_active=True)
+        .select_related("profile__main_character")
+        .filter(
+            Q(profile__main_character__character_name__icontains=q)
+            | Q(username__icontains=q)
+        )
+        .order_by("profile__main_character__character_name", "username")[:25]
+    )
+
+    results = []
+    for user in users:
+        main_char = getattr(getattr(user, "profile", None), "main_character", None)
+        char_name = main_char.character_name if main_char else user.username
+        results.append(
+            {
+                "id": user.id,
+                "character_name": char_name,
+                "username": user.username,
+            }
+        )
+
+    return JsonResponse({"results": results})
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_POST
+def order_create(request: WSGIRequest) -> JsonResponse:
+    """Create a manual/off-store order directly from Manage Orders."""
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse(
+            {"success": False, "error": str(_("Invalid JSON"))}, status=400
+        )
+
+    on_behalf = bool(data.get("on_behalf"))
+    if on_behalf:
+        order_user, _char_name, manager_err = _manager_order_target()
+        if manager_err or order_user is None:
+            return JsonResponse(
+                {
+                    "success": False,
+                    "error": str(
+                        manager_err or _("Manager order character is not configured")
+                    ),
+                },
+                status=400,
+            )
+    else:
+        try:
+            user_id = int(data.get("user_id"))
+        except (TypeError, ValueError):
+            return JsonResponse(
+                {"success": False, "error": str(_("Pilot is required"))}, status=400
+            )
+        try:
+            order_user = User.objects.get(id=user_id, is_active=True)
+        except User.DoesNotExist:
+            return JsonResponse(
+                {"success": False, "error": str(_("Selected pilot was not found"))},
+                status=400,
+            )
+
+    try:
+        eve_type_id = int(data.get("eve_type_id"))
+    except (TypeError, ValueError):
+        return JsonResponse(
+            {"success": False, "error": str(_("Item is required"))}, status=400
+        )
+    try:
+        eve_type = ItemType.objects.select_related("group").get(
+            id=eve_type_id, published=1
+        )
+    except ItemType.DoesNotExist:
+        return JsonResponse(
+            {"success": False, "error": str(_("Selected item was not found"))},
+            status=400,
+        )
+
+    try:
+        quantity = int(data.get("quantity", 1))
+    except (TypeError, ValueError):
+        return JsonResponse(
+            {"success": False, "error": str(_("Invalid quantity"))}, status=400
+        )
+    if quantity < 1:
+        return JsonResponse(
+            {"success": False, "error": str(_("Minimum quantity is 1"))}, status=400
+        )
+
+    try:
+        deliverysystem_id = int(data.get("deliverysystem_id"))
+    except (TypeError, ValueError):
+        return JsonResponse(
+            {"success": False, "error": str(_("Delivery system is required"))},
+            status=400,
+        )
+    try:
+        deliverysystem = (
+            DeliverySystem.objects.select_related("system")
+            .get(system_id=deliverysystem_id, enabled=True)
+            .system
+        )
+    except DeliverySystem.DoesNotExist:
+        return JsonResponse(
+            {"success": False, "error": str(_("Invalid or disabled delivery system"))},
+            status=400,
+        )
+
+    raw_price = data.get("price")
+    if raw_price is None or str(raw_price).strip() == "":
+        listing = ForSale.objects.filter(eve_type=eve_type).first()
+        price = listing.price if listing else Decimal("0.00")
+    else:
+        try:
+            price = Decimal(str(raw_price).replace(",", "").strip())
+        except (InvalidOperation, ValueError):
+            return JsonResponse(
+                {"success": False, "error": str(_("Invalid price"))}, status=400
+            )
+    if not price.is_finite() or price < Decimal("0"):
+        return JsonResponse(
+            {"success": False, "error": str(_("Price cannot be negative"))}, status=400
+        )
+    price = price.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+    totalcost = (price * quantity).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+
+    raw_paid = data.get("paid", 0)
+    if raw_paid is None or str(raw_paid).strip() == "":
+        paid = Decimal("0.00")
+    else:
+        try:
+            paid = Decimal(str(raw_paid).replace(",", "").strip())
+        except (InvalidOperation, ValueError):
+            return JsonResponse(
+                {"success": False, "error": str(_("Invalid deposit amount"))},
+                status=400,
+            )
+    if not paid.is_finite() or paid < Decimal("0"):
+        return JsonResponse(
+            {"success": False, "error": str(_("Negative payment not allowed"))},
+            status=400,
+        )
+    paid = paid.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+
+    raw_status = data.get("status")
+    if raw_status is None or str(raw_status).strip() == "":
+        status = (
+            Order.OrderStatus.DEPOSIT_RECIEVED
+            if on_behalf or paid > 0
+            else Order.OrderStatus.PENDING
+        )
+    else:
+        try:
+            status = int(raw_status)
+        except (TypeError, ValueError):
+            return JsonResponse(
+                {"success": False, "error": str(_("Invalid status value"))},
+                status=400,
+            )
+        if status not in dict(Order.OrderStatus.choices).keys():
+            return JsonResponse(
+                {"success": False, "error": str(_("Not a valid status"))}, status=400
+            )
+
+    raw_created = (data.get("created_at") or "").strip()
+    if raw_created:
+        parsed_created = _parse_iso_date(raw_created)
+        if parsed_created is None:
+            return JsonResponse(
+                {"success": False, "error": str(_("Invalid order date"))}, status=400
+            )
+        now_local = timezone.localtime(timezone.now())
+        created_at = timezone.make_aware(
+            datetime.combine(parsed_created, now_local.time())
+        )
+    else:
+        created_at = timezone.now()
+
+    raw_delivered = (data.get("delivered_at") or "").strip()
+    if raw_delivered:
+        delivered_at = _parse_iso_date(raw_delivered)
+        if delivered_at is None:
+            return JsonResponse(
+                {"success": False, "error": str(_("Invalid delivery date"))},
+                status=400,
+            )
+    elif status == Order.OrderStatus.DELIVERED:
+        delivered_at = timezone.localdate()
+    else:
+        delivered_at = None
+
+    deposit_taken_raw = data.get("deposit_taken_from_master", False)
+    deposit_taken, bool_err = _parse_bool_value(deposit_taken_raw)
+    if bool_err:
+        return JsonResponse({"success": False, "error": bool_err}, status=400)
+
+    if "profit_percent" in data:
+        profit_percent, pct_err = _parse_profit_percent(data.get("profit_percent"))
+        if pct_err:
+            return JsonResponse({"success": False, "error": pct_err}, status=400)
+    else:
+        default_profit = _default_profit_percent()
+        profit_percent = (
+            Decimal("0.00")
+            if totalcost <= 0 and default_profit is not None
+            else default_profit
+        )
+
+    eta = str(data.get("estimated_delivery_date") or "").strip()[:50]
+    notes = str(data.get("notes") or "").strip()
+    if len(notes) > 4096:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": str(_("Notes cannot exceed 4096 characters")),
+            },
+            status=400,
+        )
+
+    order = Order.objects.create(
+        user=order_user,
+        price=price,
+        totalcost=totalcost,
+        deposit=min(paid, totalcost),
+        paid=paid,
+        eve_type=eve_type,
+        quantity=quantity,
+        notes=notes,
+        description="",
+        deliverysystem=deliverysystem,
+        status=status,
+        cart_session_id=str(uuid.uuid4()),
+        estimated_delivery_date=eta,
+        created_at=created_at,
+        delivered_at=delivered_at,
+        deposit_taken_from_master=bool(deposit_taken),
+        profit_percent=profit_percent,
+    )
+
+    order = Order.objects.select_related(*ORDER_SELECT_RELATED).get(pk=order.pk)
+    logger.info(f"Created manual order #{order.id} by {request.user}")
+
+    return JsonResponse(
+        {
+            "success": True,
+            "order": _serialize_order_row(order, is_admin=True),
+        },
+        status=201,
+    )
 
 
 @login_required
