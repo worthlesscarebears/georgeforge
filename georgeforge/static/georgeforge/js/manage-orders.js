@@ -1179,9 +1179,14 @@
         const filtersDoneEl = document.getElementById("gf-filters-done");
         const activeChipsEl = document.getElementById("gf-active-chips");
         const statusFilterEl = document.getElementById("gf-filter-status");
+        const statusHintEl = document.getElementById("gf-filter-status-hint");
         const groupFilterEl = document.getElementById("gf-filter-group");
+        const groupHintEl = document.getElementById("gf-filter-group-hint");
         const depositMasterFilterEl = document.getElementById(
             "gf-filter-deposit-master",
+        );
+        const depositMasterHintEl = document.getElementById(
+            "gf-filter-deposit-master-hint",
         );
         const orderFromEl = document.getElementById("gf-filter-order-from");
         const orderToEl = document.getElementById("gf-filter-order-to");
@@ -1193,6 +1198,58 @@
         const bulkBarEl = document.getElementById("gf-bulk-bar");
         const bulkCountEl = document.getElementById("gf-bulk-count");
         const bulkClearBtn = document.getElementById("gf-bulk-clear");
+
+        function readMultiFilter(containerEl) {
+            if (!containerEl) {
+                return { values: [], labels: [], active: false, total: 0 };
+            }
+            const inputs = Array.from(
+                containerEl.querySelectorAll('input[type="checkbox"]'),
+            );
+            const checked = inputs.filter((el) => el.checked);
+            const total = inputs.length;
+            // All unchecked OR all checked both mean "All" (unfiltered)
+            const active = checked.length > 0 && checked.length < total;
+            const values = active ? checked.map((el) => el.value) : [];
+            const labels = active
+                ? checked.map((el) => {
+                      const lbl = containerEl.querySelector(
+                          `label[for="${CSS.escape(el.id)}"]`,
+                      );
+                      return (lbl ? lbl.textContent : el.value).trim();
+                  })
+                : [];
+            return { values, labels, active, total };
+        }
+
+        function clearMultiFilter(containerEl) {
+            if (!containerEl) return;
+            containerEl
+                .querySelectorAll('input[type="checkbox"]')
+                .forEach((el) => {
+                    el.checked = false;
+                });
+        }
+
+        function updateMultiHint(hintEl, state) {
+            if (!hintEl) return;
+            if (state.active) {
+                hintEl.textContent = `${state.values.length} selected`;
+                hintEl.classList.remove("text-muted");
+                hintEl.classList.add("text-primary", "fw-semibold");
+            } else {
+                hintEl.textContent = "All";
+                hintEl.classList.add("text-muted");
+                hintEl.classList.remove("text-primary", "fw-semibold");
+            }
+        }
+
+        function formatMultiChipText(prefix, labels) {
+            if (labels.length <= 2) {
+                return `${prefix}: ${labels.join(", ")}`;
+            }
+            return `${prefix}: ${labels.slice(0, 2).join(", ")} +${labels.length - 2}`;
+        }
 
         function layoutActiveFilterChips() {
             if (!toolbarRowEl || !activeChipsEl || !toolbarControlsEl) {
@@ -1229,38 +1286,47 @@
 
         function renderActiveFilterChips() {
             const chips = [];
-            if (statusFilterEl && statusFilterEl.value) {
-                const label =
-                    statusFilterEl.options[statusFilterEl.selectedIndex]
-                        ?.text || statusFilterEl.value;
-                chips.push({ key: "status", text: `Status: ${label}` });
-            }
-            if (groupFilterEl && groupFilterEl.value) {
-                const label =
-                    groupFilterEl.options[groupFilterEl.selectedIndex]?.text ||
-                    groupFilterEl.value;
-                chips.push({ key: "group", text: `Group: ${label}` });
-            }
-            if (depositMasterFilterEl && depositMasterFilterEl.value) {
-                const label =
-                    depositMasterFilterEl.options[
-                        depositMasterFilterEl.selectedIndex
-                    ]?.text || depositMasterFilterEl.value;
+            const statusState = readMultiFilter(statusFilterEl);
+            updateMultiHint(statusHintEl, statusState);
+            if (statusState.active) {
                 chips.push({
-                    key: "deposit_master",
-                    text: `Master Wallet: ${label}`,
+                    key: "status",
+                    text: formatMultiChipText("Status", statusState.labels),
+                    title: `Status: ${statusState.labels.join(", ")}`,
                 });
             }
+
+            const groupState = readMultiFilter(groupFilterEl);
+            updateMultiHint(groupHintEl, groupState);
+            if (groupState.active) {
+                chips.push({
+                    key: "group",
+                    text: formatMultiChipText("Group", groupState.labels),
+                    title: `Group: ${groupState.labels.join(", ")}`,
+                });
+            }
+
+            const depositState = readMultiFilter(depositMasterFilterEl);
+            updateMultiHint(depositMasterHintEl, depositState);
+            if (depositState.active) {
+                chips.push({
+                    key: "deposit_master",
+                    text: formatMultiChipText(
+                        "Master Wallet",
+                        depositState.labels,
+                    ),
+                    title: `Deposit Taken from Master Wallet: ${depositState.labels.join(", ")}`,
+                });
+            }
+
             if (
                 (orderFromEl && orderFromEl.value) ||
                 (orderToEl && orderToEl.value)
             ) {
                 const from = orderFromEl?.value || "…";
                 const to = orderToEl?.value || "…";
-                chips.push({
-                    key: "order_date",
-                    text: `Ordered: ${from} – ${to}`,
-                });
+                const text = `Ordered: ${from} – ${to}`;
+                chips.push({ key: "order_date", text, title: text });
             }
             if (
                 (deliveryFromEl && deliveryFromEl.value) ||
@@ -1268,10 +1334,8 @@
             ) {
                 const from = deliveryFromEl?.value || "…";
                 const to = deliveryToEl?.value || "…";
-                chips.push({
-                    key: "delivery_date",
-                    text: `Delivered: ${from} – ${to}`,
-                });
+                const text = `Delivered: ${from} – ${to}`;
+                chips.push({ key: "delivery_date", text, title: text });
             }
 
             if (filtersCountEl) {
@@ -1298,7 +1362,7 @@
                     let html = chips
                         .map(
                             (chip) =>
-                                `<span class="gf-filter-chip">` +
+                                `<span class="gf-filter-chip" title="${gf.escapeHtml(chip.title || chip.text)}">` +
                                 `<span>${gf.escapeHtml(chip.text)}</span>` +
                                 `<button type="button" class="gf-filter-chip-close" data-gf-clear-filter="${gf.escapeHtml(chip.key)}" aria-label="Remove filter">&times;</button>` +
                                 `</span>`,
@@ -1329,7 +1393,13 @@
             }
 
             if (statusFilterEl) {
-                const prevVal = statusFilterEl.value;
+                const prevChecked = new Set(
+                    Array.from(
+                        statusFilterEl.querySelectorAll(
+                            'input[type="checkbox"]:checked',
+                        ),
+                    ).map((el) => String(el.value)),
+                );
                 const filteredStatuses = meta.statuses.filter((st) => {
                     if (currentBucket === "active") {
                         return Number(st.value) < DELIVERED_STATUS;
@@ -1339,20 +1409,18 @@
                     }
                     return true;
                 });
-                let opts = `<option value="">${gf.escapeHtml(gf.t("orderAllStatuses"))}</option>`;
+                let opts = "";
                 filteredStatuses.forEach((st) => {
-                    opts += `<option value="${gf.escapeHtml(st.value)}">${gf.escapeHtml(st.label)}</option>`;
+                    const valStr = String(st.value);
+                    const id = `gf-status-opt-${valStr}`;
+                    const checkedAttr = prevChecked.has(valStr)
+                        ? " checked"
+                        : "";
+                    opts +=
+                        `<input type="checkbox" class="btn-check gf-filter-check" id="${gf.escapeHtml(id)}" value="${gf.escapeHtml(valStr)}" autocomplete="off"${checkedAttr} />` +
+                        `<label class="btn btn-outline-secondary btn-sm gf-filter-opt" for="${gf.escapeHtml(id)}">${gf.escapeHtml(st.label)}</label>`;
                 });
                 statusFilterEl.innerHTML = opts;
-                if (
-                    filteredStatuses.some(
-                        (st) => String(st.value) === String(prevVal),
-                    )
-                ) {
-                    statusFilterEl.value = prevVal;
-                } else {
-                    statusFilterEl.value = "";
-                }
             }
         }
 
@@ -1464,18 +1532,20 @@
                     data: (d) => {
                         d.scope = "all";
                         d.bucket = currentBucket;
-                        if (statusFilterEl && statusFilterEl.value) {
-                            d.status_filter = statusFilterEl.value;
+                        const statusState = readMultiFilter(statusFilterEl);
+                        if (statusState.active) {
+                            d.status_filter = statusState.values.join(",");
                         }
-                        if (groupFilterEl && groupFilterEl.value) {
-                            d.group_filter = groupFilterEl.value;
+                        const groupState = readMultiFilter(groupFilterEl);
+                        if (groupState.active) {
+                            d.group_filter = groupState.values.join(",");
                         }
-                        if (
-                            depositMasterFilterEl &&
-                            depositMasterFilterEl.value
-                        ) {
+                        const depositState = readMultiFilter(
+                            depositMasterFilterEl,
+                        );
+                        if (depositState.active) {
                             d.deposit_master_filter =
-                                depositMasterFilterEl.value;
+                                depositState.values.join(",");
                         }
                         if (orderFromEl && orderFromEl.value) {
                             d.order_date_from = orderFromEl.value;
@@ -1585,17 +1655,14 @@
         });
 
         function resetAllFilters() {
-            [
-                statusFilterEl,
-                groupFilterEl,
-                depositMasterFilterEl,
-                orderFromEl,
-                orderToEl,
-                deliveryFromEl,
-                deliveryToEl,
-            ].forEach((el) => {
-                if (el) el.value = "";
-            });
+            clearMultiFilter(statusFilterEl);
+            clearMultiFilter(groupFilterEl);
+            clearMultiFilter(depositMasterFilterEl);
+            [orderFromEl, orderToEl, deliveryFromEl, deliveryToEl].forEach(
+                (el) => {
+                    if (el) el.value = "";
+                },
+            );
             if (searchInputEl) {
                 searchInputEl.value = "";
             }
@@ -1633,12 +1700,12 @@
                     resetAllFilters();
                     return;
                 }
-                if (key === "status" && statusFilterEl) {
-                    statusFilterEl.value = "";
-                } else if (key === "group" && groupFilterEl) {
-                    groupFilterEl.value = "";
-                } else if (key === "deposit_master" && depositMasterFilterEl) {
-                    depositMasterFilterEl.value = "";
+                if (key === "status") {
+                    clearMultiFilter(statusFilterEl);
+                } else if (key === "group") {
+                    clearMultiFilter(groupFilterEl);
+                } else if (key === "deposit_master") {
+                    clearMultiFilter(depositMasterFilterEl);
                 } else if (key === "order_date") {
                     if (orderFromEl) orderFromEl.value = "";
                     if (orderToEl) orderToEl.value = "";

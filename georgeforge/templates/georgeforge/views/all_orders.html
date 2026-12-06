@@ -98,34 +98,77 @@
                 <div class="dropdown-menu dropdown-menu-end p-3 gf-filter-popover"
                      id="gf-filter-popover"
                      aria-labelledby="gf-filters-btn">
-                    <div class="row g-2">
-                        <div class="col-6">
-                            <label for="gf-filter-status" class="form-label gf-filter-label mb-1">{% translate "Status" %}</label>
-                            <select id="gf-filter-status" class="form-select form-select-sm">
-                                <option value="">{% translate "All statuses" %}</option>
-                                {% for value, label in active_status_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-                            </select>
+                    <div class="d-flex flex-column gap-3">
+                        <div>
+                            <div class="d-flex justify-content-between align-items-baseline mb-1">
+                                <span class="form-label gf-filter-label mb-0 fw-semibold">{% translate "Status" %}</span>
+                                <span class="gf-filter-state-hint text-muted" id="gf-filter-status-hint">{% translate "All" %}</span>
+                            </div>
+                            <div class="gf-filter-options"
+                                 id="gf-filter-status"
+                                 role="group"
+                                 aria-label="{% translate 'Status' %}">
+                                {% for value, label in active_status_choices %}
+                                    <input type="checkbox"
+                                           class="btn-check gf-filter-check"
+                                           id="gf-status-opt-{{ value }}"
+                                           value="{{ value }}"
+                                           autocomplete="off" />
+                                    <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                           for="gf-status-opt-{{ value }}">{{ label }}</label>
+                                {% endfor %}
+                            </div>
                         </div>
-                        <div class="col-6">
-                            <label for="gf-filter-group" class="form-label gf-filter-label mb-1">{% translate "Group" %}</label>
-                            <select id="gf-filter-group" class="form-select form-select-sm">
-                                <option value="">{% translate "All groups" %}</option>
-                                {% for group in item_groups %}<option value="{{ group.id }}">{{ group.name }}</option>{% endfor %}
-                            </select>
+                        <div>
+                            <div class="d-flex justify-content-between align-items-baseline mb-1">
+                                <span class="form-label gf-filter-label mb-0 fw-semibold">{% translate "Group" %}</span>
+                                <span class="gf-filter-state-hint text-muted" id="gf-filter-group-hint">{% translate "All" %}</span>
+                            </div>
+                            <div class="gf-filter-options gf-filter-options-scroll"
+                                 id="gf-filter-group"
+                                 role="group"
+                                 aria-label="{% translate 'Group' %}">
+                                {% for group in item_groups %}
+                                    <input type="checkbox"
+                                           class="btn-check gf-filter-check"
+                                           id="gf-group-opt-{{ forloop.counter }}"
+                                           value="{{ group.id }}"
+                                           autocomplete="off" />
+                                    <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                           for="gf-group-opt-{{ forloop.counter }}">{{ group.name }}</label>
+                                {% endfor %}
+                            </div>
                         </div>
-                        <div class="col-12">
-                            <label for="gf-filter-deposit-master"
-                                   class="form-label gf-filter-label mb-1">
-                                {% translate "Deposit Taken from Master Wallet" %}
-                            </label>
-                            <select id="gf-filter-deposit-master" class="form-select form-select-sm">
-                                <option value="">{% translate "All" %}</option>
-                                <option value="yes">{% translate "Yes" %}</option>
-                                <option value="no">{% translate "No" %}</option>
-                            </select>
+                        <div>
+                            <div class="d-flex justify-content-between align-items-baseline mb-1">
+                                <span class="form-label gf-filter-label mb-0 fw-semibold">
+                                    {% translate "Deposit Taken from Master Wallet" %}
+                                </span>
+                                <span class="gf-filter-state-hint text-muted"
+                                      id="gf-filter-deposit-master-hint">{% translate "All" %}</span>
+                            </div>
+                            <div class="gf-filter-options"
+                                 id="gf-filter-deposit-master"
+                                 role="group"
+                                 aria-label="{% translate 'Deposit Taken from Master Wallet' %}">
+                                <input type="checkbox"
+                                       class="btn-check gf-filter-check"
+                                       id="gf-deposit-master-yes"
+                                       value="yes"
+                                       autocomplete="off" />
+                                <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                       for="gf-deposit-master-yes">{% translate "Yes" %}</label>
+                                <input type="checkbox"
+                                       class="btn-check gf-filter-check"
+                                       id="gf-deposit-master-no"
+                                       value="no"
+                                       autocomplete="off" />
+                                <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                       for="gf-deposit-master-no">{% translate "No" %}</label>
+                            </div>
                         </div>
-                        <div class="col-12">
-                            <label class="form-label gf-filter-label mb-1">{% translate "Order Date" %}</label>
+                        <div>
+                            <label class="form-label gf-filter-label mb-1 fw-semibold">{% translate "Order Date" %}</label>
                             <div class="input-group input-group-sm">
                                 <input type="date"
                                        id="gf-filter-order-from"
@@ -137,8 +180,8 @@
                                        aria-label="{% translate 'Order date to' %}" />
                             </div>
                         </div>
-                        <div class="col-12">
-                            <label class="form-label gf-filter-label mb-1">{% translate "Delivery Date" %}</label>
+                        <div>
+                            <label class="form-label gf-filter-label mb-1 fw-semibold">{% translate "Delivery Date" %}</label>
                             <div class="input-group input-group-sm">
                                 <input type="date"
                                        id="gf-filter-delivery-from"

@@ -1124,6 +1124,17 @@ def _serialize_order_row(order: Order, *, is_admin: bool) -> dict:
     return row
 
 
+def _parse_multi_param(request: WSGIRequest, name: str) -> list[str]:
+    """Parse a comma-separated and/or repeated GET query parameter."""
+    values: list[str] = []
+    for raw in request.GET.getlist(name):
+        for token in raw.split(","):
+            cleaned = token.strip()
+            if cleaned:
+                values.append(cleaned)
+    return values
+
+
 @login_required
 @require_GET
 def orders_data(request: WSGIRequest) -> JsonResponse:
@@ -1153,50 +1164,58 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
     filtered_qs = base_qs
     has_filter = False
 
-    status_filter_raw = (request.GET.get("status_filter") or "").strip()
-    if status_filter_raw:
-        try:
-            status_filter = int(status_filter_raw)
-        except ValueError:
-            status_filter = None
-        if status_filter in Order.OrderStatus.values:
-            filtered_qs = filtered_qs.filter(status=status_filter)
+    status_tokens = _parse_multi_param(request, "status_filter")
+    if status_tokens:
+        status_values: list[int] = []
+        for token in status_tokens:
+            try:
+                val = int(token)
+            except ValueError:
+                continue
+            if val in Order.OrderStatus.values and val not in status_values:
+                status_values.append(val)
+        if status_values:
+            filtered_qs = filtered_qs.filter(status__in=status_values)
             has_filter = True
 
     if scope == "all":
-        group_filter_raw = (request.GET.get("group_filter") or "").strip()
-        if group_filter_raw:
-            if group_filter_raw.startswith("c:"):
-                try:
-                    cat_id = int(group_filter_raw[2:])
-                except ValueError:
-                    cat_id = None
-                if cat_id is not None:
-                    filtered_qs = filtered_qs.filter(
-                        eve_type__group__category_id=cat_id
-                    )
-                    has_filter = True
-            else:
-                raw_gid = (
-                    group_filter_raw[2:]
-                    if group_filter_raw.startswith("g:")
-                    else group_filter_raw
-                )
-                try:
-                    group_filter = int(raw_gid)
-                except ValueError:
-                    group_filter = None
-                if group_filter is not None:
-                    filtered_qs = filtered_qs.filter(eve_type__group_id=group_filter)
-                    has_filter = True
+        group_tokens = _parse_multi_param(request, "group_filter")
+        if group_tokens:
+            cat_ids: list[int] = []
+            group_ids: list[int] = []
+            for token in group_tokens:
+                if token.startswith("c:"):
+                    try:
+                        cat_id = int(token[2:])
+                    except ValueError:
+                        continue
+                    if cat_id not in cat_ids:
+                        cat_ids.append(cat_id)
+                else:
+                    raw_gid = token[2:] if token.startswith("g:") else token
+                    try:
+                        gid = int(raw_gid)
+                    except ValueError:
+                        continue
+                    if gid not in group_ids:
+                        group_ids.append(gid)
+            group_q = Q()
+            if cat_ids:
+                group_q |= Q(eve_type__group__category_id__in=cat_ids)
+            if group_ids:
+                group_q |= Q(eve_type__group_id__in=group_ids)
+            if cat_ids or group_ids:
+                filtered_qs = filtered_qs.filter(group_q)
+                has_filter = True
 
-        deposit_master_raw = (
-            (request.GET.get("deposit_master_filter") or "").strip().lower()
-        )
-        if deposit_master_raw == "yes":
+        deposit_tokens = {
+            token.lower()
+            for token in _parse_multi_param(request, "deposit_master_filter")
+        } & {"yes", "no"}
+        if deposit_tokens == {"yes"}:
             filtered_qs = filtered_qs.filter(deposit_taken_from_master=True)
             has_filter = True
-        elif deposit_master_raw == "no":
+        elif deposit_tokens == {"no"}:
             filtered_qs = filtered_qs.filter(deposit_taken_from_master=False)
             has_filter = True
 

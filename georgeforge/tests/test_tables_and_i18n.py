@@ -767,6 +767,100 @@ class OrdersDataApiTests(TestCase):
             vals = [Decimal(r[col]) for r in resp_sort.json()["data"]]
             self.assertEqual(vals, sorted(vals, reverse=True))
 
+    def test_multi_select_or_filters(self):
+        self.client.force_login(self.users["manager"])
+
+        # Multi-select status OR filter (Pending OR Building Parts)
+        resp_statuses = self.client.get(
+            self.url,
+            {
+                "scope": "all",
+                "bucket": "all",
+                "status_filter": (
+                    f"{Order.OrderStatus.PENDING},{Order.OrderStatus.BUILDING_PARTS}"
+                ),
+            },
+        )
+        self.assertEqual(resp_statuses.status_code, 200)
+        self.assertEqual(
+            {r["id"] for r in resp_statuses.json()["data"]},
+            {self.order_buyer_pending.id, self.order_other_active.id},
+        )
+
+        # Multi-select group OR filter mixing a ship group (g:) and non-ship category (c:)
+        cat_module, _ = ItemCategory.objects.get_or_create(
+            id=7, defaults={"name": "Module"}
+        )
+        group_rep, _ = ItemGroup.objects.get_or_create(
+            id=62,
+            defaults={
+                "name": "Capital Armor Repairer",
+                "category": cat_module,
+                "published": 1,
+            },
+        )
+        type_rep, _ = ItemType.objects.get_or_create(
+            id=41492,
+            defaults={
+                "name": "CONCORD Capital Armor Repairer",
+                "group": group_rep,
+                "published": 1,
+                "meta_group_id_raw": 4,
+            },
+        )
+        mod_order = Order.objects.create(
+            user=self.users["buyer"],
+            price=Decimal("550000000.00"),
+            totalcost=Decimal("550000000.00"),
+            deposit=Decimal("55000000.00"),
+            paid=Decimal("55000000.00"),
+            eve_type=type_rep,
+            quantity=1,
+            deliverysystem=self.systems["jita"],
+            status=Order.OrderStatus.DEPOSIT_RECIEVED,
+            cart_session_id="sess-mod-or-1",
+        )
+        try:
+            cruiser_gid = self.types["caracal"].group_id
+            resp_groups = self.client.get(
+                self.url,
+                {
+                    "scope": "all",
+                    "bucket": "all",
+                    "group_filter": f"g:{cruiser_gid},c:7",
+                },
+            )
+            self.assertEqual(resp_groups.status_code, 200)
+            self.assertEqual(
+                {r["id"] for r in resp_groups.json()["data"]},
+                {
+                    self.order_buyer_pending.id,
+                    self.order_buyer_building.id,
+                    self.order_other_active.id,
+                    mod_order.id,
+                },
+            )
+        finally:
+            mod_order.delete()
+
+        # Deposit master filter with both yes and no selected behaves as unfiltered (All)
+        Order.objects.filter(pk=self.order_buyer_pending.pk).update(
+            deposit_taken_from_master=True
+        )
+        resp_both_master = self.client.get(
+            self.url,
+            {
+                "scope": "all",
+                "bucket": "all",
+                "deposit_master_filter": "yes,no",
+            },
+        )
+        self.assertEqual(resp_both_master.status_code, 200)
+        self.assertEqual(
+            resp_both_master.json()["recordsFiltered"],
+            resp_both_master.json()["recordsTotal"],
+        )
+
     def test_constant_query_count_no_n_plus_1(self):
         self.client.force_login(self.users["manager"])
 

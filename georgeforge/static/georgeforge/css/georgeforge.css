@@ -205,13 +205,65 @@
 }
 
 .gf-filter-popover {
-    width: min(340px, calc(100vw - 24px));
+    width: min(380px, calc(100vw - 40px));
+    max-height: min(72vh, 560px);
+    overflow-y: auto;
     z-index: 1050;
 }
 
 .gf-filter-label {
     font-size: 0.75rem;
     line-height: 1.2;
+}
+
+.gf-filter-state-hint {
+    font-size: 0.72rem;
+    line-height: 1.2;
+}
+
+.gf-filter-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+}
+
+.gf-filter-options-scroll {
+    max-height: 132px;
+    overflow-y: auto;
+    padding: 0.1rem 0.15rem 0.1rem 0;
+}
+
+.gf-filter-opt {
+    font-size: 0.75rem;
+    line-height: 1.25;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    color: var(--bs-body-color);
+    background-color: var(--bs-tertiary-bg);
+    border-color: var(--bs-border-color);
+}
+
+.gf-filter-opt:hover {
+    color: var(--bs-body-color);
+    background-color: var(--bs-secondary-bg);
+    border-color: var(--bs-primary);
+}
+
+.btn-check:checked + .gf-filter-opt {
+    background-color: var(--bs-primary);
+    border-color: var(--bs-primary);
+    color: #fff;
+}
+
+.btn-check:checked + .gf-filter-opt:hover {
+    background-color: var(--bs-primary);
+    border-color: var(--bs-primary);
+    color: #fff;
+    filter: brightness(1.08);
+}
+
+.btn-check:focus-visible + .gf-filter-opt {
+    box-shadow: 0 0 0 0.2rem rgba(var(--bs-primary-rgb), 0.35);
 }
 
 .gf-filter-chip {
