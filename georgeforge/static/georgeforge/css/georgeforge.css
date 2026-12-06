@@ -132,6 +132,36 @@
     border-color: var(--bs-border-color);
 }
 
+.gf-kpi-label {
+    font-size: 0.75rem;
+    line-height: 1.2;
+}
+
+.gf-kpi-value {
+    font-size: 0.875rem;
+    white-space: nowrap;
+}
+
+.gf-filter-label {
+    font-size: 0.75rem;
+    line-height: 1.2;
+}
+
+.gf-filter-field {
+    flex: 1 1 130px;
+    min-width: 120px;
+}
+
+.gf-filter-field-wide {
+    flex: 1.3 1 185px;
+    min-width: 185px;
+}
+
+.gf-filter-dates {
+    flex: 1.5 1 245px;
+    min-width: 240px;
+}
+
 .gf-bulk-profit-input {
     width: 96px;
 }
@@ -141,12 +171,16 @@
 }
 
 .gf-sheet-wrapper .dt-scroll-body {
-    max-height: clamp(320px, calc(100vh - 330px), 74vh) !important;
     border-bottom: 1px solid var(--bs-border-color);
 }
 
 .gf-sheet-wrapper .dt-scroll-head {
     border-bottom: 2px solid var(--bs-border-color);
+}
+
+.gf-sheet-wrapper .dt-layout-row {
+    margin-top: 0.25rem !important;
+    margin-bottom: 0.25rem !important;
 }
 
 .gf-sheet-table thead th {

@@ -1224,6 +1224,47 @@
             }
         }
 
+        function sizeTableToViewport() {
+            const container = tableEl.closest(".dt-container");
+            if (!container) return;
+            const scrollBody = container.querySelector(".dt-scroll-body");
+            if (!scrollBody) return;
+
+            const scrollParent =
+                tableEl.closest(".overflow-auto") || document.documentElement;
+            const isDoc = scrollParent === document.documentElement;
+            const parentRect = isDoc
+                ? { top: 0, bottom: window.innerHeight }
+                : scrollParent.getBoundingClientRect();
+            const parentScrollTop = isDoc
+                ? window.scrollY
+                : scrollParent.scrollTop;
+            const parentHeight = isDoc
+                ? window.innerHeight
+                : scrollParent.clientHeight;
+
+            const bodyRect = scrollBody.getBoundingClientRect();
+            const bodyTopInParent =
+                bodyRect.top - parentRect.top + parentScrollTop;
+
+            const dtRows = container.querySelectorAll(
+                ":scope > .dt-layout-row",
+            );
+            const footerRow =
+                dtRows.length > 0 ? dtRows[dtRows.length - 1] : null;
+            const footerHeight = footerRow
+                ? footerRow.getBoundingClientRect().height
+                : 42;
+
+            // Leave room for footer row + bottom margin of Alliance Auth's .my-3 wrapper
+            const available = Math.floor(
+                parentHeight - bodyTopInParent - footerHeight - 28,
+            );
+            const maxHeight = Math.max(200, available);
+            scrollBody.style.maxHeight = `${maxHeight}px`;
+            dt.columns.adjust();
+        }
+
         function syncBulkBar() {
             if (!bulkBarEl || !bulkCountEl) {
                 return;
@@ -1237,6 +1278,7 @@
                 bulkBarEl.classList.add("d-none");
                 bulkBarEl.classList.remove("d-flex");
             }
+            requestAnimationFrame(sizeTableToViewport);
         }
 
         function syncSelectAllCheckbox() {
@@ -1322,16 +1364,23 @@
 
         dt.on("draw.dt", () => {
             syncSelectAllCheckbox();
+            requestAnimationFrame(sizeTableToViewport);
         });
 
         setupColumnVisibilityMenu(dt);
+        requestAnimationFrame(sizeTableToViewport);
 
-        window.addEventListener(
-            "resize",
-            debounce(() => {
-                dt.columns.adjust();
-            }, 150),
-        );
+        const debouncedResize = debounce(sizeTableToViewport, 120);
+        window.addEventListener("resize", debouncedResize);
+        if (typeof ResizeObserver === "function") {
+            const observedHost =
+                tableEl.closest(".allianceauth-georgeforge") ||
+                tableEl.parentElement;
+            if (observedHost) {
+                const ro = new ResizeObserver(debouncedResize);
+                ro.observe(observedHost);
+            }
+        }
 
         if (bucketTabsEl) {
             bucketTabsEl.addEventListener("click", (event) => {
