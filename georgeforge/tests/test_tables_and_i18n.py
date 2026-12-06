@@ -651,11 +651,15 @@ class OrdersDataApiTests(TestCase):
         self.assertEqual(Decimal(rejected_row["remaining"]), Decimal("0.00"))
         self.assertEqual(Decimal(rejected_row["profit_amount"]), Decimal("0.00"))
 
-        # Group filter (real EVE SDE group)
+        # Group filter (ship group via g:<id>)
         cruiser_group_id = self.types["caracal"].group_id
         resp_group = self.client.get(
             self.url,
-            {"scope": "all", "bucket": "all", "group_filter": str(cruiser_group_id)},
+            {
+                "scope": "all",
+                "bucket": "all",
+                "group_filter": f"g:{cruiser_group_id}",
+            },
         )
         self.assertEqual(
             {r["id"] for r in resp_group.json()["data"]},
@@ -666,6 +670,39 @@ class OrdersDataApiTests(TestCase):
             },
         )
 
+        # Non-ship items roll up to their EVE SDE ItemCategory (e.g. Module)
+        cat_module = ItemCategory.objects.create(id=7, name="Module")
+        group_rep = ItemGroup.objects.create(
+            id=62, name="Capital Armor Repairer", category=cat_module, published=1
+        )
+        type_rep = ItemType.objects.create(
+            id=41492,
+            name="CONCORD Capital Armor Repairer",
+            group=group_rep,
+            published=1,
+            meta_group_id_raw=4,
+        )
+        mod_order = Order.objects.create(
+            user=self.users["buyer"],
+            price=Decimal("550000000.00"),
+            totalcost=Decimal("550000000.00"),
+            deposit=Decimal("55000000.00"),
+            paid=Decimal("55000000.00"),
+            eve_type=type_rep,
+            quantity=1,
+            deliverysystem=self.systems["jita"],
+            status=Order.OrderStatus.DEPOSIT_RECIEVED,
+            cart_session_id="sess-mod-1",
+        )
+        resp_mod = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "all", "group_filter": "c:7"},
+        )
+        mod_rows = resp_mod.json()["data"]
+        self.assertEqual([r["id"] for r in mod_rows], [mod_order.id])
+        self.assertEqual(mod_rows[0]["group_name"], "Module")
+        mod_order.delete()
+
         # Deposit taken from master filter
         resp_taken = self.client.get(
             self.url,
@@ -674,16 +711,6 @@ class OrdersDataApiTests(TestCase):
         self.assertEqual(
             {r["id"] for r in resp_taken.json()["data"]},
             {self.order_buyer_pending.id, self.order_buyer_delivered.id},
-        )
-
-        # Profit % filter
-        resp_profit = self.client.get(
-            self.url,
-            {"scope": "all", "bucket": "all", "profit_percent_filter": "5"},
-        )
-        self.assertEqual(
-            [r["id"] for r in resp_profit.json()["data"]],
-            [self.order_buyer_delivered.id],
         )
 
         # Delivery date range filter

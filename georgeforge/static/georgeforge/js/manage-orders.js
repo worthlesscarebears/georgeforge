@@ -17,7 +17,6 @@
                 statuses: [],
                 deliverySystems: [],
                 itemGroups: [],
-                profitPresets: ["0", "1", "5", "10", "12"],
                 defaultProfitPercent: "",
                 managerCharacterName: "",
                 urls: {},
@@ -33,9 +32,6 @@
                 itemGroups: Array.isArray(parsed.itemGroups)
                     ? parsed.itemGroups
                     : [],
-                profitPresets: Array.isArray(parsed.profitPresets)
-                    ? parsed.profitPresets
-                    : ["0", "1", "5", "10", "12"],
                 defaultProfitPercent: parsed.defaultProfitPercent || "",
                 managerCharacterName: parsed.managerCharacterName || "",
                 urls: parsed.urls || {},
@@ -45,7 +41,6 @@
                 statuses: [],
                 deliverySystems: [],
                 itemGroups: [],
-                profitPresets: ["0", "1", "5", "10", "12"],
                 defaultProfitPercent: "",
                 managerCharacterName: "",
                 urls: {},
@@ -147,17 +142,6 @@
         };
     }
 
-    function renderEditableTrigger(displayHtml, field, extraClass = "") {
-        const gf = getHelper();
-        const editLabel = gf.escapeHtml(gf.t("orderEdit"));
-        return (
-            `<span class="gf-editable-cell gf-inline-trigger px-1 ${extraClass}"` +
-            ` data-field="${gf.escapeHtml(field)}" title="${editLabel}">` +
-            `${displayHtml}` +
-            `</span>`
-        );
-    }
-
     function renderSelectHtml(
         cssClass,
         url,
@@ -188,32 +172,22 @@
         );
     }
 
-    function renderProfitCell(row, meta) {
+    function renderInlineCell(
+        field,
+        url,
+        current,
+        displayHtml,
+        extraClass = "",
+    ) {
         const gf = getHelper();
-        const url = (row.urls && row.urls.profit_percent) || "";
-        const curr = row.profit_percent || "";
-
-        const options = [{ value: "", label: "—" }];
-        const seen = new Set([""]);
-        meta.profitPresets.forEach((preset) => {
-            const p = String(preset);
-            seen.add(p);
-            options.push({ value: p, label: `${p}%` });
-        });
-        if (curr !== "" && !seen.has(curr)) {
-            options.push({ value: curr, label: `${curr}%` });
-        }
-        options.push({ value: "__custom__", label: gf.t("orderCustom") });
-
+        const editLabel = gf.escapeHtml(gf.t("orderEdit"));
         return (
-            `<div class="gf-profit-cell" data-url="${gf.escapeHtml(url)}" data-current="${gf.escapeHtml(curr)}">` +
-            renderSelectHtml(
-                "gf-profit-select gf-edit-profit-select",
-                url,
-                curr,
-                options,
-                "Profit %",
-            ) +
+            `<div class="gf-inline-cell ${extraClass}"` +
+            ` data-field="${gf.escapeHtml(field)}"` +
+            ` data-url="${gf.escapeHtml(url)}"` +
+            ` data-current="${gf.escapeHtml(current)}"` +
+            ` title="${editLabel}">` +
+            `${displayHtml}` +
             `</div>`
         );
     }
@@ -229,7 +203,7 @@
         const displayText =
             paidNum === 0
                 ? `<span class="text-muted">0.00</span>`
-                : gf.escapeHtml(gf.formatNumber(paidNum));
+                : `<span class="fw-semibold">${gf.escapeHtml(gf.formatNumber(paidNum))}</span>`;
 
         let reqHtml = "";
         if (
@@ -245,13 +219,12 @@
                 `</div>`;
         }
 
-        return (
-            `<div class="gf-inline-cell" data-field="paid"` +
-            ` data-url="${gf.escapeHtml(url)}"` +
-            ` data-current="${gf.escapeHtml(row.paid || "0")}">` +
-            renderEditableTrigger(displayText, "paid", "gf-num fw-semibold") +
-            `${reqHtml}` +
-            `</div>`
+        return renderInlineCell(
+            "paid",
+            url,
+            row.paid || "0",
+            `${displayText}${reqHtml}`,
+            "gf-num",
         );
     }
 
@@ -292,22 +265,6 @@
         return `<span class="gf-num gf-financial-val ${colorClass}">${gf.escapeHtml(gf.formatNumber(rem))}</span>`;
     }
 
-    function renderNotesCell(row) {
-        const gf = getHelper();
-        const url = (row.urls && row.urls.notes) || "";
-        const text = row.notes || "";
-        const displayHtml = text
-            ? gf.escapeHtml(text)
-            : `<span class="text-muted">—</span>`;
-        return (
-            `<div class="gf-inline-cell gf-notes-cell" data-field="notes"` +
-            ` data-url="${gf.escapeHtml(url)}"` +
-            ` data-current="${gf.escapeHtml(text)}">` +
-            renderEditableTrigger(displayHtml, "notes", "d-block") +
-            `</div>`
-        );
-    }
-
     function buildColumns(meta, selectedIds) {
         const gf = getHelper();
 
@@ -316,7 +273,8 @@
                 data: null,
                 orderable: false,
                 searchable: false,
-                className: "text-center gf-sticky-col gf-sticky-col-0",
+                width: "34px",
+                className: "text-center",
                 render: (_data, type, row) => {
                     if (type !== "display") {
                         return "";
@@ -333,12 +291,15 @@
             },
             {
                 data: "id",
-                className: "text-end gf-num gf-sticky-col gf-sticky-col-1",
+                width: "48px",
+                className: "text-end gf-num",
                 render: (_data, _type, row) => gf.escapeHtml(row.id),
             },
             {
                 data: "created_at",
-                className: "gf-num",
+                type: "string",
+                width: "105px",
+                className: "text-start gf-num gf-editable-td",
                 render: (_data, type, row) => {
                     if (type !== "display") {
                         return row.created_at || "";
@@ -347,18 +308,18 @@
                     const formatted = row.created_at
                         ? gf.escapeHtml(formatIsoDate(row.created_at))
                         : `<span class="text-muted">—</span>`;
-                    return (
-                        `<div class="gf-inline-cell" data-field="created_at"` +
-                        ` data-url="${gf.escapeHtml(url)}"` +
-                        ` data-current="${gf.escapeHtml(row.created_at || "")}">` +
-                        renderEditableTrigger(formatted, "created_at") +
-                        `</div>`
+                    return renderInlineCell(
+                        "created_at",
+                        url,
+                        row.created_at || "",
+                        formatted,
                     );
                 },
             },
             {
                 data: "character_name",
-                className: "gf-sticky-col gf-sticky-col-2 fw-medium",
+                type: "string",
+                className: "text-start fw-medium",
                 render: (_data, type, row) =>
                     type === "display"
                         ? gf.escapeHtml(row.character_name)
@@ -366,6 +327,8 @@
             },
             {
                 data: "eve_type_name",
+                type: "string",
+                className: "text-start",
                 render: (_data, type, row) =>
                     type === "display"
                         ? gf.renderEveTypeHtml(
@@ -378,6 +341,8 @@
             },
             {
                 data: "group_name",
+                type: "string",
+                className: "text-start",
                 render: (_data, type, row) =>
                     type === "display"
                         ? `<span class="badge text-bg-secondary fw-normal">${gf.escapeHtml(row.group_name || "—")}</span>`
@@ -385,47 +350,41 @@
             },
             {
                 data: "quantity",
-                className: "text-end gf-num",
+                width: "64px",
+                className: "text-end gf-num gf-editable-td",
                 render: (_data, type, row) => {
                     if (type !== "display") {
                         return row.quantity;
                     }
                     const url = (row.urls && row.urls.quantity) || "";
-                    return (
-                        `<div class="gf-inline-cell" data-field="quantity"` +
-                        ` data-url="${gf.escapeHtml(url)}"` +
-                        ` data-current="${gf.escapeHtml(row.quantity)}">` +
-                        renderEditableTrigger(
-                            gf.escapeHtml(row.quantity),
-                            "quantity",
-                        ) +
-                        `</div>`
+                    return renderInlineCell(
+                        "quantity",
+                        url,
+                        row.quantity,
+                        gf.escapeHtml(row.quantity),
                     );
                 },
             },
             {
                 data: "price",
-                className: "text-end gf-num",
+                width: "125px",
+                className: "text-end gf-num gf-editable-td",
                 render: (_data, type, row) => {
                     if (type !== "display") {
                         return row.price;
                     }
                     const url = (row.urls && row.urls.price) || "";
-                    return (
-                        `<div class="gf-inline-cell" data-field="price"` +
-                        ` data-url="${gf.escapeHtml(url)}"` +
-                        ` data-current="${gf.escapeHtml(row.price)}">` +
-                        renderEditableTrigger(
-                            gf.escapeHtml(gf.formatNumber(row.price)),
-                            "price",
-                            "gf-financial-val",
-                        ) +
-                        `</div>`
+                    return renderInlineCell(
+                        "price",
+                        url,
+                        row.price,
+                        `<span class="gf-financial-val">${gf.escapeHtml(gf.formatNumber(row.price))}</span>`,
                     );
                 },
             },
             {
                 data: "subtotal",
+                width: "125px",
                 className: "text-end gf-num gf-financial-val",
                 render: (_data, type, row) =>
                     type === "display"
@@ -434,6 +393,7 @@
             },
             {
                 data: "effective_total",
+                width: "130px",
                 className: "text-end",
                 render: (_data, type, row) =>
                     type === "display"
@@ -442,12 +402,14 @@
             },
             {
                 data: "paid",
-                className: "text-end",
+                width: "130px",
+                className: "text-end gf-editable-td",
                 render: (_data, type, row) =>
                     type === "display" ? renderDepositCell(row) : row.paid,
             },
             {
                 data: "deposit_taken_from_master",
+                width: "110px",
                 className: "text-center",
                 render: (_data, type, row) => {
                     if (type !== "display") {
@@ -460,12 +422,13 @@
                     return (
                         `<input type="checkbox" class="form-check-input gf-edit-deposit-taken"` +
                         ` data-url="${gf.escapeHtml(url)}"${checked}` +
-                        ` aria-label="Deposit taken from Master for order ${gf.escapeHtml(row.id)}" />`
+                        ` aria-label="Deposit taken from Master Wallet for order ${gf.escapeHtml(row.id)}" />`
                     );
                 },
             },
             {
                 data: "remaining",
+                width: "130px",
                 className: "text-end",
                 render: (_data, type, row) =>
                     type === "display"
@@ -474,6 +437,8 @@
             },
             {
                 data: "status",
+                width: "155px",
+                className: "text-start",
                 render: (_data, type, row) => {
                     if (type !== "display") {
                         return row.status_display;
@@ -490,6 +455,9 @@
             },
             {
                 data: "estimated_delivery_date",
+                type: "string",
+                width: "110px",
+                className: "text-start gf-num gf-editable-td",
                 render: (_data, type, row) => {
                     if (type !== "display") {
                         return row.estimated_delivery_date || "";
@@ -499,18 +467,19 @@
                     const display = val
                         ? gf.escapeHtml(val)
                         : `<span class="text-muted">—</span>`;
-                    return (
-                        `<div class="gf-inline-cell" data-field="estimated_date"` +
-                        ` data-url="${gf.escapeHtml(url)}"` +
-                        ` data-current="${gf.escapeHtml(val)}">` +
-                        renderEditableTrigger(display, "estimated_date") +
-                        `</div>`
+                    return renderInlineCell(
+                        "estimated_date",
+                        url,
+                        val,
+                        display,
                     );
                 },
             },
             {
                 data: "delivered_at",
-                className: "gf-num",
+                type: "string",
+                width: "110px",
+                className: "text-start gf-num gf-editable-td",
                 render: (_data, type, row) => {
                     if (type !== "display") {
                         return row.delivered_at || "";
@@ -520,18 +489,13 @@
                     const display = val
                         ? gf.escapeHtml(formatIsoDate(val))
                         : `<span class="text-muted">—</span>`;
-                    return (
-                        `<div class="gf-inline-cell" data-field="delivered_at"` +
-                        ` data-url="${gf.escapeHtml(url)}"` +
-                        ` data-current="${gf.escapeHtml(val)}">` +
-                        renderEditableTrigger(display, "delivered_at") +
-                        `</div>`
-                    );
+                    return renderInlineCell("delivered_at", url, val, display);
                 },
             },
             {
                 data: "time_to_complete",
                 orderable: false,
+                width: "85px",
                 className: "text-end gf-num",
                 render: (_data, type, row) => {
                     const days = row.time_to_complete;
@@ -545,14 +509,29 @@
             },
             {
                 data: "profit_percent",
-                className: "text-end",
-                render: (_data, type, row) =>
-                    type === "display"
-                        ? renderProfitCell(row, meta)
-                        : row.profit_percent || "",
+                width: "80px",
+                className: "text-end gf-num gf-editable-td",
+                render: (_data, type, row) => {
+                    if (type !== "display") {
+                        return row.profit_percent || "";
+                    }
+                    const url = (row.urls && row.urls.profit_percent) || "";
+                    const val = row.profit_percent || "";
+                    const display =
+                        val !== ""
+                            ? `${gf.escapeHtml(val)}%`
+                            : `<span class="text-muted">—</span>`;
+                    return renderInlineCell(
+                        "profit_percent",
+                        url,
+                        val,
+                        display,
+                    );
+                },
             },
             {
                 data: "profit_amount",
+                width: "120px",
                 className: "text-end gf-num gf-financial-val text-success",
                 render: (_data, type, row) =>
                     type === "display"
@@ -561,6 +540,9 @@
             },
             {
                 data: "delivery_system_name",
+                type: "string",
+                width: "150px",
+                className: "text-start",
                 render: (_data, type, row) => {
                     if (type !== "display") {
                         return row.delivery_system_name;
@@ -592,9 +574,27 @@
             },
             {
                 data: "notes",
+                type: "string",
                 orderable: false,
-                render: (_data, type, row) =>
-                    type === "display" ? renderNotesCell(row) : row.notes || "",
+                width: "220px",
+                className: "text-start gf-editable-td",
+                render: (_data, type, row) => {
+                    if (type !== "display") {
+                        return row.notes || "";
+                    }
+                    const url = (row.urls && row.urls.notes) || "";
+                    const text = row.notes || "";
+                    const display = text
+                        ? gf.escapeHtml(text)
+                        : `<span class="text-muted">—</span>`;
+                    return renderInlineCell(
+                        "notes",
+                        url,
+                        text,
+                        display,
+                        "gf-notes-cell",
+                    );
+                },
             },
         ];
     }
@@ -658,7 +658,6 @@
 
         let html = "";
         headers.forEach((label, idx) => {
-            // Always keep checkbox (0), ID (1), Pilot (3), and Item (4) toggle-locked
             if (idx === 0 || idx === 1 || idx === 3 || idx === 4) {
                 return;
             }
@@ -761,6 +760,14 @@
                 `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input-sm justify-content-end">` +
                 `<input type="number" min="1" step="1" class="form-control gf-editor-input" value="${gf.escapeHtml(current)}" />` +
                 `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
+                `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+                `</div>`;
+        } else if (field === "profit_percent") {
+            editorHtml =
+                `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input-sm justify-content-end">` +
+                `<input type="number" min="0" max="999.99" step="0.01" class="form-control gf-editor-input" placeholder="%" value="${gf.escapeHtml(current)}" />` +
+                `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
+                `<button type="button" class="btn btn-outline-danger gf-editor-clear" title="Clear"><i class="fa-solid fa-eraser"></i></button>` +
                 `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
                 `</div>`;
         } else if (field === "price" || field === "paid") {
@@ -867,30 +874,6 @@
             gf.showToast(err.message || gf.t("orderUpdateFailed"), "danger");
             if (input) input.focus();
         }
-    }
-
-    function openCustomProfitEditor(profitCell, dt) {
-        const gf = getHelper();
-        const url = profitCell.dataset.url || "";
-        const current = profitCell.dataset.current || "";
-        const saveLabel = gf.escapeHtml(gf.t("orderSave"));
-        const cancelLabel = gf.escapeHtml(gf.t("orderCancel"));
-
-        profitCell.dataset.field = "profit_percent";
-        profitCell.dataset.originalHtml = profitCell.innerHTML;
-        profitCell.innerHTML =
-            `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input-sm justify-content-end">` +
-            `<input type="number" min="0" max="999.99" step="0.01" class="form-control gf-editor-input" value="${gf.escapeHtml(current)}" />` +
-            `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
-            `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
-            `</div>`;
-        profitCell.dataset.url = url;
-        const input = profitCell.querySelector(".gf-editor-input");
-        if (input) {
-            input.focus();
-            input.select();
-        }
-        dt.columns.adjust();
     }
 
     function initCreateOrderModal(meta, dt) {
@@ -1190,7 +1173,6 @@
         const depositMasterFilterEl = document.getElementById(
             "gf-filter-deposit-master",
         );
-        const profitFilterEl = document.getElementById("gf-filter-profit");
         const orderFromEl = document.getElementById("gf-filter-order-from");
         const orderToEl = document.getElementById("gf-filter-order-to");
         const deliveryFromEl = document.getElementById(
@@ -1313,9 +1295,6 @@
                             d.deposit_master_filter =
                                 depositMasterFilterEl.value;
                         }
-                        if (profitFilterEl && profitFilterEl.value) {
-                            d.profit_percent_filter = profitFilterEl.value;
-                        }
                         if (orderFromEl && orderFromEl.value) {
                             d.order_date_from = orderFromEl.value;
                         }
@@ -1368,7 +1347,6 @@
             statusFilterEl,
             groupFilterEl,
             depositMasterFilterEl,
-            profitFilterEl,
             orderFromEl,
             orderToEl,
             deliveryFromEl,
@@ -1387,7 +1365,6 @@
                     statusFilterEl,
                     groupFilterEl,
                     depositMasterFilterEl,
-                    profitFilterEl,
                     orderFromEl,
                     orderToEl,
                     deliveryFromEl,
@@ -1512,37 +1489,6 @@
                         "danger",
                     );
                 }
-                return;
-            }
-
-            if (target.classList.contains("gf-edit-profit-select")) {
-                const profitCell = target.closest(".gf-profit-cell");
-                const url = target.dataset.url;
-                const prev = target.dataset.current || "";
-                const next = target.value;
-                if (next === "__custom__") {
-                    if (profitCell) {
-                        openCustomProfitEditor(profitCell, dt);
-                    }
-                    return;
-                }
-                if (!url || next === prev) return;
-                target.disabled = true;
-                target.classList.add("gf-saving");
-                try {
-                    await postFormUpdate(url, next);
-                    target.dataset.current = next;
-                    gf.showToast(gf.t("orderProfitUpdated"), "success");
-                    dt.ajax.reload(null, false);
-                } catch (err) {
-                    target.value = prev;
-                    target.disabled = false;
-                    target.classList.remove("gf-saving");
-                    gf.showToast(
-                        err.message || gf.t("orderUpdateFailed"),
-                        "danger",
-                    );
-                }
             }
         });
 
@@ -1552,9 +1498,7 @@
 
             const saveBtn = target.closest(".gf-editor-save");
             if (saveBtn) {
-                const cell = saveBtn.closest(
-                    ".gf-inline-cell, .gf-profit-cell",
-                );
+                const cell = saveBtn.closest(".gf-inline-cell");
                 if (cell) saveInlineEditor(cell, dt);
                 return;
             }
@@ -1568,16 +1512,18 @@
 
             const cancelBtn = target.closest(".gf-editor-cancel");
             if (cancelBtn) {
-                const cell = cancelBtn.closest(
-                    ".gf-inline-cell, .gf-profit-cell",
-                );
+                const cell = cancelBtn.closest(".gf-inline-cell");
                 if (cell) cancelInlineEditor(cell);
                 return;
             }
 
-            const trigger = target.closest(".gf-inline-trigger");
-            if (trigger) {
-                const cell = trigger.closest(".gf-inline-cell");
+            // Full-cell click target: clicking anywhere in an editable <td> opens its editor
+            const editableTd = target.closest("td.gf-editable-td");
+            if (editableTd) {
+                if (target.closest(".gf-editor-wrap")) {
+                    return;
+                }
+                const cell = editableTd.querySelector(".gf-inline-cell");
                 if (cell) openInlineEditor(cell, dt);
             }
         });
@@ -1593,7 +1539,7 @@
             ) {
                 return;
             }
-            const cell = target.closest(".gf-inline-cell, .gf-profit-cell");
+            const cell = target.closest(".gf-inline-cell");
             if (!cell) return;
 
             if (event.key === "Escape") {
@@ -1666,15 +1612,31 @@
             const bulkProfitApply = document.getElementById(
                 "gf-bulk-profit-apply",
             );
-            const bulkProfitSelect = document.getElementById("gf-bulk-profit");
-            if (bulkProfitApply && bulkProfitSelect) {
-                bulkProfitApply.addEventListener("click", () => {
-                    const val = bulkProfitSelect.value;
-                    if (!val) return;
-                    runBulkUpdate(
-                        "profit_percent",
-                        val === "__clear__" ? "" : val,
-                    );
+            const bulkProfitInput = document.getElementById("gf-bulk-profit");
+            if (bulkProfitApply && bulkProfitInput) {
+                const applyBulkProfit = () => {
+                    const raw = bulkProfitInput.value.trim();
+                    if (raw !== "") {
+                        const n = Number(raw);
+                        if (
+                            Number.isNaN(n) ||
+                            !Number.isFinite(n) ||
+                            n < 0 ||
+                            n > 999.99
+                        ) {
+                            gf.showToast(gf.t("orderProfitInvalid"), "danger");
+                            bulkProfitInput.focus();
+                            return;
+                        }
+                    }
+                    runBulkUpdate("profit_percent", raw);
+                };
+                bulkProfitApply.addEventListener("click", applyBulkProfit);
+                bulkProfitInput.addEventListener("keydown", (event) => {
+                    if (event.key === "Enter") {
+                        event.preventDefault();
+                        applyBulkProfit();
+                    }
                 });
             }
 

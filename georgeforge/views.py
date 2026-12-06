@@ -22,6 +22,7 @@ from django.core.handlers.wsgi import WSGIRequest
 from django.db import transaction
 from django.db.models import (
     Case,
+    CharField,
     Count,
     DecimalField,
     ExpressionWrapper,
@@ -75,14 +76,28 @@ CHECKOUT_SESSION_KEY = "georgeforge_checkout"
 
 ORDER_SELECT_RELATED = (
     "user__profile__main_character",
-    "eve_type__group",
+    "eve_type__group__category",
     "deliverysystem",
     "voucher_code",
     "affiliation_discount",
 )
 
 ISK_DECIMAL_FIELD = DecimalField(max_digits=25, decimal_places=2)
-PROFIT_PERCENT_PRESETS = ["0", "1", "5", "10", "12"]
+# EVE SDE ItemCategory ID for Ships; ship orders stay grouped by specific ship
+# class (ItemGroup), while non-ship items roll up to their ItemCategory (e.g.
+# Module, Blueprint, Fighter, Charge, Deployable).
+EVE_SHIP_CATEGORY_ID = 6
+
+
+def _order_group_label(eve_type) -> str:
+    """Return specific EVE ItemGroup name for ships, or ItemCategory name otherwise."""
+    group = getattr(eve_type, "group", None)
+    if group is None:
+        return ""
+    category = getattr(group, "category", None)
+    if category is not None and category.id != EVE_SHIP_CATEGORY_ID:
+        return category.name
+    return group.name
 
 
 def _default_profit_percent() -> Decimal | None:
@@ -878,8 +893,23 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
         ForSale.objects.values_list("eve_type__group_id", flat=True).distinct()
     )
     group_ids = {gid for gid in (order_group_ids | store_group_ids) if gid is not None}
-    item_groups = list(
-        ItemGroup.objects.filter(id__in=group_ids).order_by("name").values("id", "name")
+
+    group_options_by_key = {}
+    for group in (
+        ItemGroup.objects.filter(id__in=group_ids)
+        .select_related("category")
+        .order_by("name")
+    ):
+        if group.category_id and group.category_id != EVE_SHIP_CATEGORY_ID:
+            key = f"c:{group.category_id}"
+            label = group.category.name
+        else:
+            key = f"g:{group.id}"
+            label = group.name
+        group_options_by_key[key] = {"id": key, "name": label}
+
+    item_groups = sorted(
+        group_options_by_key.values(), key=lambda entry: entry["name"].lower()
     )
 
     delivery_systems = [
@@ -909,7 +939,6 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
         "completed_status_choices": completed_status_choices,
         "item_groups": item_groups,
         "delivery_systems": delivery_systems,
-        "profit_presets": PROFIT_PERCENT_PRESETS,
         "default_profit_percent": (
             f"{default_profit.normalize():f}" if default_profit is not None else ""
         ),
@@ -920,7 +949,6 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
             ],
             "deliverySystems": delivery_systems,
             "itemGroups": item_groups,
-            "profitPresets": PROFIT_PERCENT_PRESETS,
             "defaultProfitPercent": (
                 f"{default_profit.normalize():f}" if default_profit is not None else ""
             ),
@@ -1029,7 +1057,7 @@ def _serialize_order_row(order: Order, *, is_admin: bool) -> dict:
     else:
         discount_label = ""
 
-    group = getattr(order.eve_type, "group", None)
+    group_label = _order_group_label(order.eve_type)
     profit_pct_str = (
         f"{order.profit_percent.normalize():f}"
         if order.profit_percent is not None
@@ -1043,7 +1071,7 @@ def _serialize_order_row(order: Order, *, is_admin: bool) -> dict:
         "eve_type_id": order.eve_type_id,
         "eve_type_name": order.eve_type.name,
         "group_id": order.eve_type.group_id,
-        "group_name": group.name if group else "",
+        "group_name": group_label,
         "icon_url": evetype_icon_url(order.eve_type_id),
         "pip_url": evetype_pip_url(order.eve_type.meta_group_id_raw),
         "quantity": order.quantity,
@@ -1138,13 +1166,29 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
     if scope == "all":
         group_filter_raw = (request.GET.get("group_filter") or "").strip()
         if group_filter_raw:
-            try:
-                group_filter = int(group_filter_raw)
-            except ValueError:
-                group_filter = None
-            if group_filter is not None:
-                filtered_qs = filtered_qs.filter(eve_type__group_id=group_filter)
-                has_filter = True
+            if group_filter_raw.startswith("c:"):
+                try:
+                    cat_id = int(group_filter_raw[2:])
+                except ValueError:
+                    cat_id = None
+                if cat_id is not None:
+                    filtered_qs = filtered_qs.filter(
+                        eve_type__group__category_id=cat_id
+                    )
+                    has_filter = True
+            else:
+                raw_gid = (
+                    group_filter_raw[2:]
+                    if group_filter_raw.startswith("g:")
+                    else group_filter_raw
+                )
+                try:
+                    group_filter = int(raw_gid)
+                except ValueError:
+                    group_filter = None
+                if group_filter is not None:
+                    filtered_qs = filtered_qs.filter(eve_type__group_id=group_filter)
+                    has_filter = True
 
         deposit_master_raw = (
             (request.GET.get("deposit_master_filter") or "").strip().lower()
@@ -1155,20 +1199,6 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         elif deposit_master_raw == "no":
             filtered_qs = filtered_qs.filter(deposit_taken_from_master=False)
             has_filter = True
-
-        profit_filter_raw = (request.GET.get("profit_percent_filter") or "").strip()
-        if profit_filter_raw:
-            if profit_filter_raw.lower() == "unset":
-                filtered_qs = filtered_qs.filter(profit_percent__isnull=True)
-                has_filter = True
-            else:
-                try:
-                    profit_val = Decimal(profit_filter_raw.rstrip("%").strip())
-                except InvalidOperation:
-                    profit_val = None
-                if profit_val is not None and profit_val.is_finite():
-                    filtered_qs = filtered_qs.filter(profit_percent=profit_val)
-                    has_filter = True
 
         order_date_from = _parse_iso_date(request.GET.get("order_date_from"))
         if order_date_from is not None:
@@ -1198,6 +1228,7 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         search_q = (
             Q(eve_type__name__icontains=search_value)
             | Q(eve_type__group__name__icontains=search_value)
+            | Q(eve_type__group__category__name__icontains=search_value)
             | Q(deliverysystem__name__icontains=search_value)
             | Q(estimated_delivery_date__icontains=search_value)
         )
@@ -1250,7 +1281,7 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         "id": "id",
         "created_at": "created_at",
         "eve_type_name": "eve_type__name",
-        "group_name": "eve_type__group__name",
+        "group_name": "_sort_group_name",
         "quantity": "quantity",
         "delivery_system_name": "deliverysystem__name",
         "price": "price",
@@ -1331,6 +1362,18 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         non_rejected = ~Q(status=Order.OrderStatus.REJECTED)
         zero = Value(Decimal("0.00"), output_field=ISK_DECIMAL_FIELD)
         ann = {}
+        if "_sort_group_name" in annotations_needed:
+            ann["_sort_group_name"] = Case(
+                When(
+                    eve_type__group__category_id=EVE_SHIP_CATEGORY_ID,
+                    then=F("eve_type__group__name"),
+                ),
+                default=Coalesce(
+                    F("eve_type__group__category__name"),
+                    F("eve_type__group__name"),
+                ),
+                output_field=CharField(),
+            )
         if "_sort_subtotal" in annotations_needed:
             ann["_sort_subtotal"] = Coalesce(
                 F("original_price"),
@@ -1984,7 +2027,7 @@ def order_lookup_items(request: WSGIRequest) -> JsonResponse:
 
     for_sale_map = {
         fs.eve_type_id: fs
-        for fs in ForSale.objects.select_related("eve_type__group").filter(
+        for fs in ForSale.objects.select_related("eve_type__group__category").filter(
             eve_type__name__icontains=q
         )[:25]
     }
@@ -1993,12 +2036,11 @@ def order_lookup_items(request: WSGIRequest) -> JsonResponse:
 
     for eve_type_id, fs in for_sale_map.items():
         seen_ids.add(eve_type_id)
-        group = getattr(fs.eve_type, "group", None)
         results.append(
             {
                 "id": eve_type_id,
                 "name": fs.eve_type.name,
-                "group_name": group.name if group else "",
+                "group_name": _order_group_label(fs.eve_type),
                 "default_price": str(fs.price),
                 "default_deposit": str(fs.deposit),
                 "in_store": True,
@@ -2008,18 +2050,17 @@ def order_lookup_items(request: WSGIRequest) -> JsonResponse:
     remaining = 25 - len(results)
     if remaining > 0:
         extra_types = (
-            ItemType.objects.select_related("group")
+            ItemType.objects.select_related("group__category")
             .filter(published=1, name__icontains=q)
             .exclude(id__in=seen_ids)
             .order_by("name")[:remaining]
         )
         for item in extra_types:
-            group = getattr(item, "group", None)
             results.append(
                 {
                     "id": item.id,
                     "name": item.name,
-                    "group_name": group.name if group else "",
+                    "group_name": _order_group_label(item),
                     "default_price": "",
                     "default_deposit": "",
                     "in_store": False,
