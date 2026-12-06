@@ -149,7 +149,7 @@
             </div>
         </div>
     </div>
-    <div class="alert alert-secondary d-none py-1 px-2 mb-2 align-items-center justify-content-between flex-wrap gap-2"
+    <div class="card border-primary bg-body-tertiary d-none py-2 px-3 mb-2 flex-row align-items-center justify-content-between flex-wrap gap-2"
          id="gf-bulk-bar"
          role="region"
          aria-label="{% translate 'Bulk Actions' %}">
@@ -157,13 +157,13 @@
             <strong id="gf-bulk-count">0</strong>
             <span>{% translate "selected" %}</span>
             <button type="button"
-                    class="btn btn-link btn-sm p-0"
+                    class="btn btn-outline-secondary btn-sm py-0 px-2"
                     id="gf-bulk-clear">{% translate "Clear" %}</button>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
             <div class="btn-group btn-group-sm" role="group">
                 <button type="button"
-                        class="btn btn-outline-success"
+                        class="btn btn-success"
                         data-gf-bulk-deposit-taken="true">
                     {% translate "Deposit Taken from Master Wallet: Yes" %}
                 </button>
@@ -181,7 +181,7 @@
                        placeholder="{% translate 'Profit %' %}"
                        aria-label="{% translate 'Bulk Profit %' %}" />
                 <button type="button"
-                        class="btn btn-outline-primary"
+                        class="btn btn-primary"
                         id="gf-bulk-profit-apply">{% translate "Apply" %}</button>
             </div>
             <div class="input-group input-group-sm w-auto">
@@ -192,7 +192,7 @@
                     {% for value, label in all_status_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
                 </select>
                 <button type="button"
-                        class="btn btn-outline-primary"
+                        class="btn btn-primary"
                         id="gf-bulk-status-apply">{% translate "Apply" %}</button>
             </div>
             <div class="input-group input-group-sm w-auto">
@@ -201,7 +201,7 @@
                        class="form-control"
                        aria-label="{% translate 'Bulk Delivery Date' %}" />
                 <button type="button"
-                        class="btn btn-outline-primary"
+                        class="btn btn-primary"
                         id="gf-bulk-delivered-apply">{% translate "Set Delivery" %}</button>
             </div>
         </div>
