@@ -110,10 +110,18 @@ class OrderAdmin(ManageStoreAdmin):
     """ """
 
     list_display = [
+        "id",
+        "created_at",
         "user",
         "status",
         "eve_type",
+        "quantity",
         "price",
+        "totalcost",
+        "paid",
+        "deposit_taken_from_master",
+        "delivered_at",
+        "profit_percent",
         "original_price",
         "discount_amount",
         "voucher_code",
@@ -124,5 +132,10 @@ class OrderAdmin(ManageStoreAdmin):
         "cart_session_id",
         "invoice_ref",
     ]
-    list_filter = ["status", "voucher_code", "affiliation_discount"]
+    list_filter = [
+        "status",
+        "deposit_taken_from_master",
+        "voucher_code",
+        "affiliation_discount",
+    ]
     autocomplete_fields = ["eve_type"]
