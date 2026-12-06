@@ -1,2 +1,5 @@
 georgeforge/templates/
 .devcontainer/
+CHANGELOG.md
+release-please-config.json
+.release-please-manifest.json
