@@ -1267,6 +1267,8 @@
             gf.getDataTablesDefaults({
                 responsive: false,
                 scrollX: true,
+                scrollY: "62vh",
+                scrollCollapse: true,
                 autoWidth: false,
                 serverSide: true,
                 processing: true,
@@ -1323,6 +1325,13 @@
         });
 
         setupColumnVisibilityMenu(dt);
+
+        window.addEventListener(
+            "resize",
+            debounce(() => {
+                dt.columns.adjust();
+            }, 150),
+        );
 
         if (bucketTabsEl) {
             bucketTabsEl.addEventListener("click", (event) => {

@@ -140,6 +140,15 @@
     font-size: 0.85rem;
 }
 
+.gf-sheet-wrapper .dt-scroll-body {
+    max-height: clamp(320px, calc(100vh - 330px), 74vh) !important;
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+.gf-sheet-wrapper .dt-scroll-head {
+    border-bottom: 2px solid var(--bs-border-color);
+}
+
 .gf-sheet-table thead th {
     white-space: normal;
     line-height: 1.25;
