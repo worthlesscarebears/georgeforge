@@ -46,23 +46,23 @@
     </div>
     <div class="d-flex align-items-center px-2 py-1 mb-2 rounded border bg-body-tertiary gf-kpi-strip"
          id="gf-summary-bar">
-        <span class="gf-kpi-item">
+        <span class="d-inline-flex align-items-baseline gap-1 text-nowrap flex-shrink-0">
             <span class="text-muted gf-kpi-label">{% translate "Orders / Units" %}</span>
             <strong class="gf-num" id="gf-kpi-orders">0 / 0</strong>
         </span>
-        <span class="gf-kpi-item">
+        <span class="d-inline-flex align-items-baseline gap-1 text-nowrap flex-shrink-0">
             <span class="text-muted gf-kpi-label">{% translate "Total" %}</span>
             <strong class="gf-num" id="gf-kpi-total">0.00 ISK</strong>
         </span>
-        <span class="gf-kpi-item">
+        <span class="d-inline-flex align-items-baseline gap-1 text-nowrap flex-shrink-0">
             <span class="text-muted gf-kpi-label">{% translate "Deposits" %}</span>
             <strong class="gf-num" id="gf-kpi-paid">0.00 ISK</strong>
         </span>
-        <span class="gf-kpi-item">
+        <span class="d-inline-flex align-items-baseline gap-1 text-nowrap flex-shrink-0">
             <span class="text-muted gf-kpi-label">{% translate "Remaining" %}</span>
             <strong class="gf-num" id="gf-kpi-remaining">0.00 ISK</strong>
         </span>
-        <span class="gf-kpi-item">
+        <span class="d-inline-flex align-items-baseline gap-1 text-nowrap flex-shrink-0">
             <span class="text-muted gf-kpi-label">{% translate "Profit" %}</span>
             <strong class="gf-num text-success" id="gf-kpi-profit">0.00 ISK</strong>
         </span>
@@ -336,27 +336,17 @@
                             </div>
                         {% endif %}
                         <div class="row g-3">
-                            <div class="col-md-6 position-relative" id="gf-create-pilot-group">
-                                <label for="gf-create-pilot-search" class="form-label">{% translate "Pilot" %}</label>
-                                <input type="text"
-                                       class="form-control form-control-sm"
-                                       id="gf-create-pilot-search"
-                                       placeholder="{% translate 'Search character or username...' %}"
-                                       autocomplete="off" />
-                                <input type="hidden" id="gf-create-user-id" />
-                                <div class="list-group gf-autocomplete-list d-none"
-                                     id="gf-create-pilot-results"></div>
+                            <div class="col-md-6" id="gf-create-pilot-group">
+                                <label for="gf-create-user-id" class="form-label">{% translate "Pilot" %}</label>
+                                <select id="gf-create-user-id"
+                                        class="form-select form-select-sm"
+                                        placeholder="{% translate 'Search character or username...' %}"></select>
                             </div>
-                            <div class="col-md-6 position-relative">
-                                <label for="gf-create-item-search" class="form-label">{% translate "Item" %}</label>
-                                <input type="text"
-                                       class="form-control form-control-sm"
-                                       id="gf-create-item-search"
-                                       placeholder="{% translate 'Search EVE item...' %}"
-                                       autocomplete="off" />
-                                <input type="hidden" id="gf-create-eve-type-id" />
-                                <div class="list-group gf-autocomplete-list d-none"
-                                     id="gf-create-item-results"></div>
+                            <div class="col-md-6">
+                                <label for="gf-create-eve-type-id" class="form-label">{% translate "Item" %}</label>
+                                <select id="gf-create-eve-type-id"
+                                        class="form-select form-select-sm"
+                                        placeholder="{% translate 'Search EVE item...' %}"></select>
                             </div>
                             <div class="col-6 col-md-3">
                                 <label for="gf-create-quantity" class="form-label">{% translate "Quantity" %}</label>
@@ -436,7 +426,7 @@
                                            type="checkbox"
                                            id="gf-create-deposit-taken" />
                                     <label class="form-check-label" for="gf-create-deposit-taken">
-                                        {% translate "Deposit taken from Master" %}
+                                        {% translate "Deposit Taken from Master Wallet" %}
                                     </label>
                                 </div>
                             </div>
@@ -473,9 +463,11 @@
 {% block extra_javascript %}
     {{ block.super }}
     {% include "bundles/datatables-2-js-bs5.html" %}
+    {% include "georgeforge/bundles/tom-select-js.html" %}
     <script src="{% static 'georgeforge/js/manage-orders.js' %}"></script>
 {% endblock extra_javascript %}
 {% block extra_css %}
     {{ block.super }}
     {% include "bundles/datatables-2-css-bs5.html" %}
+    {% include "georgeforge/bundles/tom-select-css.html" %}
 {% endblock extra_css %}

@@ -22,104 +22,14 @@
 {% endblock extra_css %}
 {% block extra_javascript %}
     {% get_datatables_language_static LANGUAGE_CODE as DT_LANG_PATH %}
-    {% translate "Item not found" as gf_cart_item_not_found %}
-    {% translate "Added %(quantity)sx %(name)s to cart" as gf_cart_added_item %}
-    {% translate "Removed %(name)s from cart" as gf_cart_removed_item %}
-    {% translate "Quantity must be at least 1" as gf_cart_min_quantity %}
-    {% translate "Your cart is empty" as gf_cart_empty %}
-    {% translate "Please select a delivery location" as gf_cart_select_delivery %}
-    {% translate "/ unit" as gf_cart_per_unit %}
-    {% translate "deposit" as gf_cart_deposit %}
-    {% translate "Item Icon" as gf_item_icon_alt %}
-    {% translate "Deposit" as gf_order_deposit %}
-    {% translate "Deposit due" as gf_order_deposit_due %}
-    {% translate "Discount" as gf_order_discount %}
-    {% translate "All statuses" as gf_order_all_statuses %}
-    {% translate "Status" as gf_order_filter_status %}
-    {% translate "Delivery system updated successfully" as gf_order_system_updated %}
-    {% translate "Delivery system is required" as gf_order_system_required %}
-    {% translate "Status updated successfully" as gf_order_status_updated %}
-    {% translate "Status is required" as gf_order_status_required %}
-    {% translate "Payment updated successfully" as gf_order_paid_updated %}
-    {% translate "Valid payment amount is required" as gf_order_paid_invalid %}
-    {% translate "Negative payment not allowed" as gf_order_paid_negative %}
-    {% translate "Estimated delivery date updated successfully" as gf_order_estimated_date_updated %}
-    {% translate "Failed to update order" as gf_order_update_failed %}
-    {% translate "Save" as gf_order_save %}
-    {% translate "Cancel" as gf_order_cancel %}
-    {% translate "Edit" as gf_order_edit %}
-    {% translate "e.g. 2026-05-01" as gf_order_estimated_date_placeholder %}
-    {% translate "Quantity updated successfully" as gf_order_quantity_updated %}
-    {% translate "Price updated successfully" as gf_order_price_updated %}
-    {% translate "Order date updated successfully" as gf_order_date_updated %}
-    {% translate "Delivery date updated successfully" as gf_order_delivered_at_updated %}
-    {% translate "Deposit status updated successfully" as gf_order_deposit_taken_updated %}
-    {% translate "Profit % updated successfully" as gf_order_profit_updated %}
-    {% translate "Notes updated successfully" as gf_order_notes_updated %}
-    {% translate "Updated %(count)s order(s)" as gf_order_bulk_updated %}
-    {% translate "Order created successfully" as gf_order_created %}
-    {% translate "Valid non-negative number is required" as gf_order_number_invalid %}
-    {% translate "Quantity must be at least 1" as gf_order_quantity_invalid %}
-    {% translate "Profit % must be between 0 and 999.99" as gf_order_profit_invalid %}
-    {% translate "Days" as gf_order_days %}
-    {% translate "Req" as gf_order_req %}
-    {% translate "In store" as gf_order_in_store %}
-    {% translate "No matches found" as gf_order_no_matches %}
-    {% translate "Please select a pilot" as gf_order_pilot_required %}
-    {% translate "Please select an item" as gf_order_item_required %}
+    <template id="gf-dt-processing-tpl">{% include "framework/datatables/process-indicator.html" %}</template>
     <script>
         window.GEORGEFORGE_CONFIG = {
             languageCode: "{{ LANGUAGE_CODE|escapejs }}",
             dtLanguageUrl: "{{ DT_LANG_PATH|escapejs }}",
             csrfToken: "{{ csrf_token|escapejs }}",
-            translations: {
-                cartItemNotFound: "{{ gf_cart_item_not_found|escapejs }}",
-                cartAddedItem: "{{ gf_cart_added_item|escapejs }}",
-                cartRemovedItem: "{{ gf_cart_removed_item|escapejs }}",
-                cartMinQuantity: "{{ gf_cart_min_quantity|escapejs }}",
-                cartEmpty: "{{ gf_cart_empty|escapejs }}",
-                cartSelectDelivery: "{{ gf_cart_select_delivery|escapejs }}",
-                cartPerUnit: "{{ gf_cart_per_unit|escapejs }}",
-                cartDeposit: "{{ gf_cart_deposit|escapejs }}",
-                itemIconAlt: "{{ gf_item_icon_alt|escapejs }}",
-                orderDeposit: "{{ gf_order_deposit|escapejs }}",
-                orderDepositDue: "{{ gf_order_deposit_due|escapejs }}",
-                orderDiscount: "{{ gf_order_discount|escapejs }}",
-                orderAllStatuses: "{{ gf_order_all_statuses|escapejs }}",
-                orderFilterStatus: "{{ gf_order_filter_status|escapejs }}",
-                orderSystemUpdated: "{{ gf_order_system_updated|escapejs }}",
-                orderSystemRequired: "{{ gf_order_system_required|escapejs }}",
-                orderStatusUpdated: "{{ gf_order_status_updated|escapejs }}",
-                orderStatusRequired: "{{ gf_order_status_required|escapejs }}",
-                orderPaidUpdated: "{{ gf_order_paid_updated|escapejs }}",
-                orderPaidInvalid: "{{ gf_order_paid_invalid|escapejs }}",
-                orderPaidNegative: "{{ gf_order_paid_negative|escapejs }}",
-                orderEstimatedDateUpdated: "{{ gf_order_estimated_date_updated|escapejs }}",
-                orderUpdateFailed: "{{ gf_order_update_failed|escapejs }}",
-                orderSave: "{{ gf_order_save|escapejs }}",
-                orderCancel: "{{ gf_order_cancel|escapejs }}",
-                orderEdit: "{{ gf_order_edit|escapejs }}",
-                orderEstimatedDatePlaceholder: "{{ gf_order_estimated_date_placeholder|escapejs }}",
-                orderQuantityUpdated: "{{ gf_order_quantity_updated|escapejs }}",
-                orderPriceUpdated: "{{ gf_order_price_updated|escapejs }}",
-                orderDateUpdated: "{{ gf_order_date_updated|escapejs }}",
-                orderDeliveredAtUpdated: "{{ gf_order_delivered_at_updated|escapejs }}",
-                orderDepositTakenUpdated: "{{ gf_order_deposit_taken_updated|escapejs }}",
-                orderProfitUpdated: "{{ gf_order_profit_updated|escapejs }}",
-                orderNotesUpdated: "{{ gf_order_notes_updated|escapejs }}",
-                orderBulkUpdated: "{{ gf_order_bulk_updated|escapejs }}",
-                orderCreated: "{{ gf_order_created|escapejs }}",
-                orderNumberInvalid: "{{ gf_order_number_invalid|escapejs }}",
-                orderQuantityInvalid: "{{ gf_order_quantity_invalid|escapejs }}",
-                orderProfitInvalid: "{{ gf_order_profit_invalid|escapejs }}",
-                orderDays: "{{ gf_order_days|escapejs }}",
-                orderReq: "{{ gf_order_req|escapejs }}",
-                orderInStore: "{{ gf_order_in_store|escapejs }}",
-                orderNoMatches: "{{ gf_order_no_matches|escapejs }}",
-                orderPilotRequired: "{{ gf_order_pilot_required|escapejs }}",
-                orderItemRequired: "{{ gf_order_item_required|escapejs }}",
-            },
         };
     </script>
+    <script src="{% url 'georgeforge:javascript-catalog' %}"></script>
     <script src="{% static 'georgeforge/js/common.js' %}"></script>
 {% endblock extra_javascript %}

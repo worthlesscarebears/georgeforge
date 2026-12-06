@@ -92,32 +92,6 @@
     max-width: 300px;
 }
 
-.gf-editable-cell {
-    cursor: pointer;
-    border-radius: var(--bs-border-radius-sm);
-    transition: background-color 0.15s ease-in-out;
-}
-
-.gf-editable-cell:hover {
-    background-color: var(--bs-tertiary-bg);
-}
-
-.gf-edit-btn {
-    padding: 0.125rem 0.375rem;
-    line-height: 1.2;
-    color: var(--bs-secondary-color);
-    opacity: 0.75;
-    transition:
-        opacity 0.15s ease-in-out,
-        color 0.15s ease-in-out;
-}
-
-.gf-edit-btn:hover,
-.gf-edit-btn:focus-visible {
-    color: var(--bs-link-color);
-    opacity: 1;
-}
-
 .gf-saving {
     opacity: 0.6;
     pointer-events: none;
@@ -142,14 +116,6 @@
         overflow-x: auto;
         scrollbar-width: thin;
     }
-}
-
-.gf-kpi-item {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.25rem;
-    white-space: nowrap;
-    flex-shrink: 0;
 }
 
 .gf-kpi-label {
@@ -391,12 +357,6 @@
     overflow-y: auto;
 }
 
-.gf-autocomplete-list {
-    position: absolute;
-    left: 0.75rem;
-    right: 0.75rem;
-    z-index: 1060;
-    max-height: 220px;
-    overflow-y: auto;
-    box-shadow: 0 0.25rem 0.75rem rgba(0, 0, 0, 0.2);
+.modal .ts-dropdown {
+    z-index: 1065;
 }

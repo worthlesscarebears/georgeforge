@@ -1,7 +1,6 @@
 (function () {
     "use strict";
 
-    const COLVIS_STORAGE_KEY = "gf_manage_colvis_v1";
     const BUCKET_STORAGE_KEY = "gf_manage_bucket_v1";
     const REJECTED_STATUS = 60;
     const DELIVERED_STATUS = 50;
@@ -46,87 +45,6 @@
                 urls: {},
             };
         }
-    }
-
-    function formatIsoDate(isoDate) {
-        if (!isoDate) {
-            return "";
-        }
-        const parts = String(isoDate).split("-");
-        if (parts.length !== 3) {
-            return String(isoDate);
-        }
-        const year = Number(parts[0]);
-        const month = Number(parts[1]) - 1;
-        const day = Number(parts[2]);
-        const dt = new Date(Date.UTC(year, month, day));
-        if (Number.isNaN(dt.getTime())) {
-            return String(isoDate);
-        }
-        const gf = getHelper();
-        const lang = (gf && gf.getConfig().languageCode) || undefined;
-        try {
-            return new Intl.DateTimeFormat(lang, {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-                timeZone: "UTC",
-            }).format(dt);
-        } catch (_err) {
-            return String(isoDate);
-        }
-    }
-
-    async function postFormUpdate(url, value) {
-        const gf = getHelper();
-        const response = await fetch(url, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-                "Content-Type": "application/x-www-form-urlencoded",
-                "X-CSRFToken": gf.getCsrfToken(),
-                "X-Requested-With": "XMLHttpRequest",
-            },
-            body: new URLSearchParams({ value: String(value) }),
-        });
-
-        let data = null;
-        try {
-            data = await response.json();
-        } catch (_err) {
-            data = null;
-        }
-
-        if (!response.ok || !data || !data.success) {
-            throw new Error((data && data.error) || gf.t("orderUpdateFailed"));
-        }
-        return data;
-    }
-
-    async function postJson(url, payload) {
-        const gf = getHelper();
-        const response = await fetch(url, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-                "Content-Type": "application/json",
-                "X-CSRFToken": gf.getCsrfToken(),
-                "X-Requested-With": "XMLHttpRequest",
-            },
-            body: JSON.stringify(payload),
-        });
-
-        let data = null;
-        try {
-            data = await response.json();
-        } catch (_err) {
-            data = null;
-        }
-
-        if (!response.ok || !data || !data.success) {
-            throw new Error((data && data.error) || gf.t("orderUpdateFailed"));
-        }
-        return data;
     }
 
     function debounce(fn, delayMs) {
@@ -180,7 +98,7 @@
         extraClass = "",
     ) {
         const gf = getHelper();
-        const editLabel = gf.escapeHtml(gf.t("orderEdit"));
+        const editLabel = gf.escapeHtml(gf.gettext("Edit"));
         return (
             `<div class="gf-inline-cell ${extraClass}"` +
             ` data-field="${gf.escapeHtml(field)}"` +
@@ -194,7 +112,7 @@
 
     function renderDepositCell(row) {
         const gf = getHelper();
-        const url = (row.urls && row.urls.paid) || "";
+        const url = (row.urls && row.urls.update) || "";
         const paidNum = parseFloat(row.paid || "0");
         const reqNum = parseFloat(row.deposit || "0");
         const isRejected = Number(row.status) === REJECTED_STATUS;
@@ -304,9 +222,9 @@
                     if (type !== "display") {
                         return row.created_at || "";
                     }
-                    const url = (row.urls && row.urls.created_at) || "";
+                    const url = (row.urls && row.urls.update) || "";
                     const formatted = row.created_at
-                        ? gf.escapeHtml(formatIsoDate(row.created_at))
+                        ? gf.escapeHtml(gf.formatIsoDate(row.created_at))
                         : `<span class="text-muted">—</span>`;
                     return renderInlineCell(
                         "created_at",
@@ -356,7 +274,7 @@
                     if (type !== "display") {
                         return row.quantity;
                     }
-                    const url = (row.urls && row.urls.quantity) || "";
+                    const url = (row.urls && row.urls.update) || "";
                     return renderInlineCell(
                         "quantity",
                         url,
@@ -373,7 +291,7 @@
                     if (type !== "display") {
                         return row.price;
                     }
-                    const url = (row.urls && row.urls.price) || "";
+                    const url = (row.urls && row.urls.update) || "";
                     return renderInlineCell(
                         "price",
                         url,
@@ -413,16 +331,22 @@
                 className: "text-center",
                 render: (_data, type, row) => {
                     if (type !== "display") {
-                        return row.deposit_taken_from_master ? "Yes" : "No";
+                        return row.deposit_taken_from_master
+                            ? gf.gettext("Yes")
+                            : gf.gettext("No");
                     }
-                    const url = (row.urls && row.urls.deposit_taken) || "";
+                    const url = (row.urls && row.urls.update) || "";
                     const checked = row.deposit_taken_from_master
                         ? " checked"
                         : "";
+                    const label = gf.gettext(
+                        "Deposit taken from Master Wallet for order %(id)s",
+                        { id: row.id },
+                    );
                     return (
                         `<input type="checkbox" class="form-check-input gf-edit-deposit-taken"` +
                         ` data-url="${gf.escapeHtml(url)}"${checked}` +
-                        ` aria-label="Deposit taken from Master Wallet for order ${gf.escapeHtml(row.id)}" />`
+                        ` aria-label="${gf.escapeHtml(label)}" />`
                     );
                 },
             },
@@ -443,13 +367,13 @@
                     if (type !== "display") {
                         return row.status_display;
                     }
-                    const url = (row.urls && row.urls.status) || "";
+                    const url = (row.urls && row.urls.update) || "";
                     return renderSelectHtml(
                         "gf-edit-status",
                         url,
                         row.status,
                         meta.statuses,
-                        gf.t("orderFilterStatus"),
+                        gf.gettext("Status"),
                     );
                 },
             },
@@ -462,13 +386,13 @@
                     if (type !== "display") {
                         return row.estimated_delivery_date || "";
                     }
-                    const url = (row.urls && row.urls.estimated_date) || "";
+                    const url = (row.urls && row.urls.update) || "";
                     const val = row.estimated_delivery_date || "";
                     const display = val
                         ? gf.escapeHtml(val)
                         : `<span class="text-muted">—</span>`;
                     return renderInlineCell(
-                        "estimated_date",
+                        "estimated_delivery_date",
                         url,
                         val,
                         display,
@@ -484,10 +408,10 @@
                     if (type !== "display") {
                         return row.delivered_at || "";
                     }
-                    const url = (row.urls && row.urls.delivered_at) || "";
+                    const url = (row.urls && row.urls.update) || "";
                     const val = row.delivered_at || "";
                     const display = val
-                        ? gf.escapeHtml(formatIsoDate(val))
+                        ? gf.escapeHtml(gf.formatIsoDate(val))
                         : `<span class="text-muted">—</span>`;
                     return renderInlineCell("delivered_at", url, val, display);
                 },
@@ -504,7 +428,7 @@
                             ? `<span class="text-muted">—</span>`
                             : "";
                     }
-                    return `${gf.escapeHtml(days)} ${gf.escapeHtml(gf.t("orderDays"))}`;
+                    return `${gf.escapeHtml(days)} ${gf.escapeHtml(gf.gettext("Days"))}`;
                 },
             },
             {
@@ -515,7 +439,7 @@
                     if (type !== "display") {
                         return row.profit_percent || "";
                     }
-                    const url = (row.urls && row.urls.profit_percent) || "";
+                    const url = (row.urls && row.urls.update) || "";
                     const val = row.profit_percent || "";
                     const display =
                         val !== ""
@@ -547,7 +471,7 @@
                     if (type !== "display") {
                         return row.delivery_system_name;
                     }
-                    const url = (row.urls && row.urls.system) || "";
+                    const url = (row.urls && row.urls.update) || "";
                     const sysOpts = meta.deliverySystems.map((ds) => ({
                         value: ds.id,
                         label: ds.name,
@@ -568,7 +492,7 @@
                         url,
                         row.delivery_system_id,
                         sysOpts,
-                        "Delivery System",
+                        gf.gettext("Delivery System"),
                     );
                 },
             },
@@ -582,7 +506,7 @@
                     if (type !== "display") {
                         return row.notes || "";
                     }
-                    const url = (row.urls && row.urls.notes) || "";
+                    const url = (row.urls && row.urls.update) || "";
                     const text = row.notes || "";
                     const display = text
                         ? gf.escapeHtml(text)
@@ -627,23 +551,6 @@
         }
     }
 
-    function loadColVisState() {
-        try {
-            const raw = localStorage.getItem(COLVIS_STORAGE_KEY);
-            return raw ? JSON.parse(raw) : {};
-        } catch (_err) {
-            return {};
-        }
-    }
-
-    function saveColVisState(state) {
-        try {
-            localStorage.setItem(COLVIS_STORAGE_KEY, JSON.stringify(state));
-        } catch (_err) {
-            // ignore storage errors
-        }
-    }
-
     function setupColumnVisibilityMenu(dt) {
         const menuEl = document.getElementById("gf-colvis-menu");
         if (!menuEl) {
@@ -651,18 +558,17 @@
         }
 
         const gf = getHelper();
-        const saved = loadColVisState();
         const headers = Array.from(dt.columns().header()).map((th) =>
             th.textContent.trim(),
         );
 
+        // DataTables 2 stateSave persists column visibility automatically; read live state.
         let html = "";
         headers.forEach((label, idx) => {
             if (idx === 0 || idx === 1 || idx === 3 || idx === 4) {
                 return;
             }
-            const visible = saved[idx] !== false;
-            dt.column(idx).visible(visible, false);
+            const visible = dt.column(idx).visible();
             html +=
                 `<div class="form-check form-check-sm mb-1">` +
                 `<input class="form-check-input gf-colvis-toggle" type="checkbox"` +
@@ -674,7 +580,7 @@
         });
         html +=
             `<hr class="my-1" />` +
-            `<button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="gf-colvis-reset">Reset columns</button>`;
+            `<button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="gf-colvis-reset">${gf.escapeHtml(gf.gettext("Reset columns"))}</button>`;
         menuEl.innerHTML = html;
         dt.columns.adjust();
 
@@ -687,9 +593,6 @@
                 return;
             }
             const colIdx = Number(input.dataset.colIdx);
-            const state = loadColVisState();
-            state[colIdx] = input.checked;
-            saveColVisState(state);
             dt.column(colIdx).visible(input.checked);
             dt.columns.adjust();
         });
@@ -697,7 +600,6 @@
         const resetBtn = menuEl.querySelector("#gf-colvis-reset");
         if (resetBtn) {
             resetBtn.addEventListener("click", () => {
-                saveColVisState({});
                 menuEl
                     .querySelectorAll(".gf-colvis-toggle")
                     .forEach((checkbox) => {
@@ -730,8 +632,9 @@
         }
 
         cell.dataset.originalHtml = cell.innerHTML;
-        const saveLabel = gf.escapeHtml(gf.t("orderSave"));
-        const cancelLabel = gf.escapeHtml(gf.t("orderCancel"));
+        const saveLabel = gf.escapeHtml(gf.gettext("Save"));
+        const cancelLabel = gf.escapeHtml(gf.gettext("Cancel"));
+        const clearLabel = gf.escapeHtml(gf.gettext("Clear"));
 
         let editorHtml = "";
         if (field === "notes") {
@@ -746,7 +649,7 @@
         } else if (field === "created_at" || field === "delivered_at") {
             const clearBtn =
                 field === "delivered_at"
-                    ? `<button type="button" class="btn btn-outline-danger gf-editor-clear" title="Clear"><i class="fa-solid fa-eraser"></i></button>`
+                    ? `<button type="button" class="btn btn-outline-danger gf-editor-clear" title="${clearLabel}"><i class="fa-solid fa-eraser"></i></button>`
                     : "";
             editorHtml =
                 `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input">` +
@@ -767,7 +670,7 @@
                 `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input-sm justify-content-end">` +
                 `<input type="number" min="0" max="999.99" step="0.01" class="form-control gf-editor-input" placeholder="%" value="${gf.escapeHtml(current)}" />` +
                 `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
-                `<button type="button" class="btn btn-outline-danger gf-editor-clear" title="Clear"><i class="fa-solid fa-eraser"></i></button>` +
+                `<button type="button" class="btn btn-outline-danger gf-editor-clear" title="${clearLabel}"><i class="fa-solid fa-eraser"></i></button>` +
                 `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
                 `</div>`;
         } else if (field === "price" || field === "paid") {
@@ -779,8 +682,8 @@
                 `</div>`;
         } else {
             const placeholder =
-                field === "estimated_date"
-                    ? gf.escapeHtml(gf.t("orderEstimatedDatePlaceholder"))
+                field === "estimated_delivery_date"
+                    ? gf.escapeHtml(gf.gettext("e.g. 2026-05-01"))
                     : "";
             editorHtml =
                 `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input">` +
@@ -822,21 +725,30 @@
         if (field === "quantity") {
             const n = Number(raw);
             if (!Number.isInteger(n) || n < 1) {
-                gf.showToast(gf.t("orderQuantityInvalid"), "danger");
+                gf.showToast(
+                    gf.gettext("Quantity must be at least 1"),
+                    "danger",
+                );
                 if (input) input.focus();
                 return;
             }
         } else if (field === "price" || field === "paid") {
             const n = Number(raw);
             if (raw === "" || Number.isNaN(n) || !Number.isFinite(n) || n < 0) {
-                gf.showToast(gf.t("orderNumberInvalid"), "danger");
+                gf.showToast(
+                    gf.gettext("Valid non-negative number is required"),
+                    "danger",
+                );
                 if (input) input.focus();
                 return;
             }
         } else if (field === "profit_percent" && raw !== "") {
             const n = Number(raw);
             if (Number.isNaN(n) || !Number.isFinite(n) || n < 0 || n > 999.99) {
-                gf.showToast(gf.t("orderProfitInvalid"), "danger");
+                gf.showToast(
+                    gf.gettext("Profit % must be between 0 and 999.99"),
+                    "danger",
+                );
                 if (input) input.focus();
                 return;
             }
@@ -854,13 +766,13 @@
             paid: "orderPaidUpdated",
             created_at: "orderDateUpdated",
             delivered_at: "orderDeliveredAtUpdated",
-            estimated_date: "orderEstimatedDateUpdated",
+            estimated_delivery_date: "orderEstimatedDateUpdated",
             profit_percent: "orderProfitUpdated",
             notes: "orderNotesUpdated",
         };
 
         try {
-            await postFormUpdate(url, raw);
+            await gf.requestJson(url, { [field]: raw }, "PATCH");
             gf.showToast(
                 gf.t(toastMap[field] || "orderStatusUpdated"),
                 "success",
@@ -871,9 +783,59 @@
                 el.disabled = false;
             });
             cell.classList.remove("gf-saving");
-            gf.showToast(err.message || gf.t("orderUpdateFailed"), "danger");
+            gf.showToast(
+                err.message || gf.gettext("Failed to update order"),
+                "danger",
+            );
             if (input) input.focus();
         }
+    }
+
+    function createRemoteTomSelect(selectEl, config) {
+        if (!selectEl || typeof window.TomSelect !== "function") {
+            return null;
+        }
+        let controller = null;
+        return new window.TomSelect(selectEl, {
+            valueField: "id",
+            labelField: config.labelField,
+            searchField: config.searchField,
+            maxItems: 1,
+            maxOptions: 25,
+            preload: false,
+            create: false,
+            loadThrottle: 200,
+            shouldLoad: (query) => query.trim().length >= 2,
+            load: async (query, callback) => {
+                if (!config.url) {
+                    callback();
+                    return;
+                }
+                if (controller) {
+                    controller.abort();
+                }
+                controller = new AbortController();
+                try {
+                    const resp = await fetch(
+                        `${config.url}?q=${encodeURIComponent(query.trim())}`,
+                        {
+                            credentials: "same-origin",
+                            signal: controller.signal,
+                        },
+                    );
+                    if (!resp.ok) {
+                        callback();
+                        return;
+                    }
+                    const data = await resp.json();
+                    callback(data.results || []);
+                } catch (_err) {
+                    callback();
+                }
+            },
+            render: config.render,
+            onChange: config.onChange,
+        });
     }
 
     function initCreateOrderModal(meta, dt) {
@@ -886,16 +848,8 @@
 
         const errorEl = document.getElementById("gf-create-error");
         const onBehalfEl = document.getElementById("gf-create-on-behalf");
-        const pilotGroupEl = document.getElementById("gf-create-pilot-group");
-        const pilotSearchEl = document.getElementById("gf-create-pilot-search");
         const userIdEl = document.getElementById("gf-create-user-id");
-        const pilotResultsEl = document.getElementById(
-            "gf-create-pilot-results",
-        );
-
-        const itemSearchEl = document.getElementById("gf-create-item-search");
         const eveTypeIdEl = document.getElementById("gf-create-eve-type-id");
-        const itemResultsEl = document.getElementById("gf-create-item-results");
 
         const qtyEl = document.getElementById("gf-create-quantity");
         const priceEl = document.getElementById("gf-create-price");
@@ -960,119 +914,73 @@
             if (el) el.addEventListener("change", updatePreview);
         });
 
-        if (onBehalfEl && pilotGroupEl) {
+        const pilotSelect = createRemoteTomSelect(userIdEl, {
+            url: meta.urls.lookupUsers,
+            labelField: "character_name",
+            searchField: ["character_name", "username"],
+            render: {
+                option: (item, escape) =>
+                    `<div class="small"><strong>${escape(item.character_name)}</strong>` +
+                    (item.username && item.username !== item.character_name
+                        ? ` <span class="text-muted">(${escape(item.username)})</span>`
+                        : "") +
+                    `</div>`,
+                item: (item, escape) =>
+                    `<div>${escape(item.character_name)}</div>`,
+                no_results: () =>
+                    `<div class="no-results small text-muted">${gf.escapeHtml(gf.gettext("No matches found"))}</div>`,
+            },
+        });
+
+        const itemSelect = createRemoteTomSelect(eveTypeIdEl, {
+            url: meta.urls.lookupItems,
+            labelField: "name",
+            searchField: ["name", "group_name"],
+            render: {
+                option: (item, escape) =>
+                    `<div class="d-flex justify-content-between align-items-center small">` +
+                    `<span><strong>${escape(item.name)}</strong>` +
+                    (item.group_name
+                        ? ` <span class="text-muted">· ${escape(item.group_name)}</span>`
+                        : "") +
+                    `</span>` +
+                    (item.in_store
+                        ? `<span class="badge text-bg-info ms-2">${gf.escapeHtml(gf.gettext("In store"))}</span>`
+                        : "") +
+                    `</div>`,
+                item: (item, escape) => `<div>${escape(item.name)}</div>`,
+                no_results: () =>
+                    `<div class="no-results small text-muted">${gf.escapeHtml(gf.gettext("No matches found"))}</div>`,
+            },
+            onChange: (value) => {
+                if (!value || !itemSelect) return;
+                const option = itemSelect.options[value];
+                if (option && option.default_price) {
+                    priceEl.value = option.default_price;
+                    updatePreview();
+                }
+            },
+        });
+
+        if (onBehalfEl) {
             onBehalfEl.addEventListener("change", () => {
                 const checked = onBehalfEl.checked;
-                pilotSearchEl.disabled = checked;
-                if (checked) {
-                    pilotResultsEl.classList.add("d-none");
+                if (pilotSelect) {
+                    if (checked) {
+                        pilotSelect.clear(true);
+                        pilotSelect.disable();
+                    } else {
+                        pilotSelect.enable();
+                    }
+                } else if (userIdEl) {
+                    userIdEl.disabled = checked;
                 }
             });
         }
 
-        const lookupPilots = debounce(async () => {
-            const q = pilotSearchEl.value.trim();
-            userIdEl.value = "";
-            if (q.length < 2 || !meta.urls.lookupUsers) {
-                pilotResultsEl.classList.add("d-none");
-                return;
-            }
-            try {
-                const resp = await fetch(
-                    `${meta.urls.lookupUsers}?q=${encodeURIComponent(q)}`,
-                    { credentials: "same-origin" },
-                );
-                const data = await resp.json();
-                const results = data.results || [];
-                if (!results.length) {
-                    pilotResultsEl.innerHTML = `<div class="list-group-item small text-muted">${gf.escapeHtml(gf.t("orderNoMatches"))}</div>`;
-                } else {
-                    pilotResultsEl.innerHTML = results
-                        .map(
-                            (u) =>
-                                `<button type="button" class="list-group-item list-group-item-action py-1 px-2 small gf-pilot-option"` +
-                                ` data-id="${gf.escapeHtml(u.id)}" data-name="${gf.escapeHtml(u.character_name)}">` +
-                                `<strong>${gf.escapeHtml(u.character_name)}</strong>` +
-                                (u.username !== u.character_name
-                                    ? ` <span class="text-muted">(${gf.escapeHtml(u.username)})</span>`
-                                    : "") +
-                                `</button>`,
-                        )
-                        .join("");
-                }
-                pilotResultsEl.classList.remove("d-none");
-            } catch (_err) {
-                pilotResultsEl.classList.add("d-none");
-            }
-        }, 200);
-
-        const lookupItems = debounce(async () => {
-            const q = itemSearchEl.value.trim();
-            eveTypeIdEl.value = "";
-            if (q.length < 2 || !meta.urls.lookupItems) {
-                itemResultsEl.classList.add("d-none");
-                return;
-            }
-            try {
-                const resp = await fetch(
-                    `${meta.urls.lookupItems}?q=${encodeURIComponent(q)}`,
-                    { credentials: "same-origin" },
-                );
-                const data = await resp.json();
-                const results = data.results || [];
-                if (!results.length) {
-                    itemResultsEl.innerHTML = `<div class="list-group-item small text-muted">${gf.escapeHtml(gf.t("orderNoMatches"))}</div>`;
-                } else {
-                    itemResultsEl.innerHTML = results
-                        .map(
-                            (item) =>
-                                `<button type="button" class="list-group-item list-group-item-action py-1 px-2 small d-flex justify-content-between align-items-center gf-item-option"` +
-                                ` data-id="${gf.escapeHtml(item.id)}"` +
-                                ` data-name="${gf.escapeHtml(item.name)}"` +
-                                ` data-price="${gf.escapeHtml(item.default_price)}">` +
-                                `<span><strong>${gf.escapeHtml(item.name)}</strong>` +
-                                (item.group_name
-                                    ? ` <span class="text-muted">· ${gf.escapeHtml(item.group_name)}</span>`
-                                    : "") +
-                                `</span>` +
-                                (item.in_store
-                                    ? `<span class="badge text-bg-info">${gf.escapeHtml(gf.t("orderInStore"))}</span>`
-                                    : "") +
-                                `</button>`,
-                        )
-                        .join("");
-                }
-                itemResultsEl.classList.remove("d-none");
-            } catch (_err) {
-                itemResultsEl.classList.add("d-none");
-            }
-        }, 200);
-
-        pilotSearchEl.addEventListener("input", lookupPilots);
-        itemSearchEl.addEventListener("input", lookupItems);
-
-        pilotResultsEl.addEventListener("click", (event) => {
-            const btn = event.target.closest(".gf-pilot-option");
-            if (!btn) return;
-            userIdEl.value = btn.dataset.id || "";
-            pilotSearchEl.value = btn.dataset.name || "";
-            pilotResultsEl.classList.add("d-none");
-        });
-
-        itemResultsEl.addEventListener("click", (event) => {
-            const btn = event.target.closest(".gf-item-option");
-            if (!btn) return;
-            eveTypeIdEl.value = btn.dataset.id || "";
-            itemSearchEl.value = btn.dataset.name || "";
-            if (btn.dataset.price) {
-                priceEl.value = btn.dataset.price;
-                updatePreview();
-            }
-            itemResultsEl.classList.add("d-none");
-        });
-
         modalEl.addEventListener("show.bs.modal", () => {
             showError("");
+            formEl.classList.remove("is-submitting");
             if (orderDateEl && !orderDateEl.value) {
                 orderDateEl.value = new Date().toISOString().slice(0, 10);
             }
@@ -1081,24 +989,35 @@
 
         formEl.addEventListener("submit", async (event) => {
             event.preventDefault();
+            event.stopPropagation();
             showError("");
+            queueMicrotask(() => formEl.classList.remove("is-submitting"));
 
             const onBehalf = Boolean(onBehalfEl && onBehalfEl.checked);
-            if (!onBehalf && !userIdEl.value) {
-                showError(gf.t("orderPilotRequired"));
-                pilotSearchEl.focus();
+            const selectedUserId = pilotSelect
+                ? pilotSelect.getValue()
+                : userIdEl.value;
+            const selectedEveTypeId = itemSelect
+                ? itemSelect.getValue()
+                : eveTypeIdEl.value;
+
+            if (!onBehalf && !selectedUserId) {
+                formEl.classList.remove("is-submitting");
+                showError(gf.gettext("Please select a pilot"));
+                if (pilotSelect) pilotSelect.focus();
                 return;
             }
-            if (!eveTypeIdEl.value) {
-                showError(gf.t("orderItemRequired"));
-                itemSearchEl.focus();
+            if (!selectedEveTypeId) {
+                formEl.classList.remove("is-submitting");
+                showError(gf.gettext("Please select an item"));
+                if (itemSelect) itemSelect.focus();
                 return;
             }
 
             const payload = {
                 on_behalf: onBehalf,
-                user_id: onBehalf ? null : Number(userIdEl.value),
-                eve_type_id: Number(eveTypeIdEl.value),
+                user_id: onBehalf ? null : Number(selectedUserId),
+                eve_type_id: Number(selectedEveTypeId),
                 quantity: Number(qtyEl.value || 1),
                 price: priceEl.value,
                 paid: paidEl.value || "0",
@@ -1114,12 +1033,19 @@
 
             submitBtn.disabled = true;
             try {
-                await postJson(meta.urls.create, payload);
-                gf.showToast(gf.t("orderCreated"), "success");
+                await gf.requestJson(meta.urls.create, payload, "POST");
+                gf.showToast(
+                    gf.gettext("Order created successfully"),
+                    "success",
+                );
                 formEl.reset();
-                userIdEl.value = "";
-                eveTypeIdEl.value = "";
-                if (pilotSearchEl) pilotSearchEl.disabled = false;
+                if (pilotSelect) {
+                    pilotSelect.clear(true);
+                    pilotSelect.enable();
+                }
+                if (itemSelect) {
+                    itemSelect.clear(true);
+                }
                 if (profitEl) profitEl.value = meta.defaultProfitPercent;
                 if (
                     window.bootstrap &&
@@ -1131,9 +1057,11 @@
                 }
                 dt.ajax.reload(null, false);
             } catch (err) {
-                showError(err.message || gf.t("orderUpdateFailed"));
+                showError(err.message || gf.gettext("Failed to update order"));
             } finally {
                 submitBtn.disabled = false;
+                // Clear Alliance Auth's global form double-submit guard class
+                formEl.classList.remove("is-submitting");
             }
         });
     }
@@ -1234,11 +1162,13 @@
         function updateMultiHint(hintEl, state) {
             if (!hintEl) return;
             if (state.active) {
-                hintEl.textContent = `${state.values.length} selected`;
+                hintEl.textContent = gf.gettext("%(count)s selected", {
+                    count: state.values.length,
+                });
                 hintEl.classList.remove("text-muted");
                 hintEl.classList.add("text-primary", "fw-semibold");
             } else {
-                hintEl.textContent = "All";
+                hintEl.textContent = gf.gettext("All");
                 hintEl.classList.add("text-muted");
                 hintEl.classList.remove("text-primary", "fw-semibold");
             }
@@ -1286,36 +1216,39 @@
 
         function renderActiveFilterChips() {
             const chips = [];
+            const statusLabel = gf.gettext("Status");
             const statusState = readMultiFilter(statusFilterEl);
             updateMultiHint(statusHintEl, statusState);
             if (statusState.active) {
                 chips.push({
                     key: "status",
-                    text: formatMultiChipText("Status", statusState.labels),
-                    title: `Status: ${statusState.labels.join(", ")}`,
+                    text: formatMultiChipText(statusLabel, statusState.labels),
+                    title: `${statusLabel}: ${statusState.labels.join(", ")}`,
                 });
             }
 
+            const groupLabel = gf.gettext("Group");
             const groupState = readMultiFilter(groupFilterEl);
             updateMultiHint(groupHintEl, groupState);
             if (groupState.active) {
                 chips.push({
                     key: "group",
-                    text: formatMultiChipText("Group", groupState.labels),
-                    title: `Group: ${groupState.labels.join(", ")}`,
+                    text: formatMultiChipText(groupLabel, groupState.labels),
+                    title: `${groupLabel}: ${groupState.labels.join(", ")}`,
                 });
             }
 
+            const masterLabel = gf.gettext("Master Wallet");
+            const masterFullLabel = gf.gettext(
+                "Deposit Taken from Master Wallet",
+            );
             const depositState = readMultiFilter(depositMasterFilterEl);
             updateMultiHint(depositMasterHintEl, depositState);
             if (depositState.active) {
                 chips.push({
                     key: "deposit_master",
-                    text: formatMultiChipText(
-                        "Master Wallet",
-                        depositState.labels,
-                    ),
-                    title: `Deposit Taken from Master Wallet: ${depositState.labels.join(", ")}`,
+                    text: formatMultiChipText(masterLabel, depositState.labels),
+                    title: `${masterFullLabel}: ${depositState.labels.join(", ")}`,
                 });
             }
 
@@ -1325,7 +1258,10 @@
             ) {
                 const from = orderFromEl?.value || "…";
                 const to = orderToEl?.value || "…";
-                const text = `Ordered: ${from} – ${to}`;
+                const text = gf.gettext("Ordered: %(from)s – %(to)s", {
+                    from,
+                    to,
+                });
                 chips.push({ key: "order_date", text, title: text });
             }
             if (
@@ -1334,7 +1270,10 @@
             ) {
                 const from = deliveryFromEl?.value || "…";
                 const to = deliveryToEl?.value || "…";
-                const text = `Delivered: ${from} – ${to}`;
+                const text = gf.gettext("Delivered: %(from)s – %(to)s", {
+                    from,
+                    to,
+                });
                 chips.push({ key: "delivery_date", text, title: text });
             }
 
@@ -1359,17 +1298,20 @@
                     activeChipsEl.classList.add("d-none");
                     activeChipsEl.classList.remove("d-flex");
                 } else {
+                    const removeFilterLabel = gf.escapeHtml(
+                        gf.gettext("Remove filter"),
+                    );
                     let html = chips
                         .map(
                             (chip) =>
                                 `<span class="gf-filter-chip" title="${gf.escapeHtml(chip.title || chip.text)}">` +
                                 `<span>${gf.escapeHtml(chip.text)}</span>` +
-                                `<button type="button" class="gf-filter-chip-close" data-gf-clear-filter="${gf.escapeHtml(chip.key)}" aria-label="Remove filter">&times;</button>` +
+                                `<button type="button" class="gf-filter-chip-close" data-gf-clear-filter="${gf.escapeHtml(chip.key)}" aria-label="${removeFilterLabel}">&times;</button>` +
                                 `</span>`,
                         )
                         .join("");
                     if (chips.length > 1) {
-                        html += `<button type="button" class="btn btn-link btn-sm p-0 ms-1 text-decoration-none flex-shrink-0" data-gf-clear-filter="all">Clear all</button>`;
+                        html += `<button type="button" class="btn btn-link btn-sm p-0 ms-1 text-decoration-none flex-shrink-0" data-gf-clear-filter="all">${gf.escapeHtml(gf.gettext("Clear all"))}</button>`;
                     }
                     activeChipsEl.innerHTML = html;
                     activeChipsEl.classList.remove("d-none");
@@ -1768,14 +1710,21 @@
                 const nextVal = target.checked;
                 target.disabled = true;
                 try {
-                    await postFormUpdate(url, nextVal ? "true" : "false");
-                    gf.showToast(gf.t("orderDepositTakenUpdated"), "success");
+                    await gf.requestJson(
+                        url,
+                        { deposit_taken_from_master: nextVal },
+                        "PATCH",
+                    );
+                    gf.showToast(
+                        gf.gettext("Deposit status updated successfully"),
+                        "success",
+                    );
                     dt.ajax.reload(null, false);
                 } catch (err) {
                     target.checked = !nextVal;
                     target.disabled = false;
                     gf.showToast(
-                        err.message || gf.t("orderUpdateFailed"),
+                        err.message || gf.gettext("Failed to update order"),
                         "danger",
                     );
                 }
@@ -1794,16 +1743,23 @@
                 target.disabled = true;
                 target.classList.add("gf-saving");
                 try {
-                    await postFormUpdate(url, next);
+                    await gf.requestJson(
+                        url,
+                        { status: Number(next) },
+                        "PATCH",
+                    );
                     target.dataset.current = next;
-                    gf.showToast(gf.t("orderStatusUpdated"), "success");
+                    gf.showToast(
+                        gf.gettext("Status updated successfully"),
+                        "success",
+                    );
                     dt.ajax.reload(null, false);
                 } catch (err) {
                     target.value = prev;
                     target.disabled = false;
                     target.classList.remove("gf-saving");
                     gf.showToast(
-                        err.message || gf.t("orderUpdateFailed"),
+                        err.message || gf.gettext("Failed to update order"),
                         "danger",
                     );
                 }
@@ -1818,16 +1774,23 @@
                 target.disabled = true;
                 target.classList.add("gf-saving");
                 try {
-                    await postFormUpdate(url, next);
+                    await gf.requestJson(
+                        url,
+                        { deliverysystem_id: Number(next) },
+                        "PATCH",
+                    );
                     target.dataset.current = next;
-                    gf.showToast(gf.t("orderSystemUpdated"), "success");
+                    gf.showToast(
+                        gf.gettext("Delivery system updated successfully"),
+                        "success",
+                    );
                     dt.ajax.reload(null, false);
                 } catch (err) {
                     target.value = prev;
                     target.disabled = false;
                     target.classList.remove("gf-saving");
                     gf.showToast(
-                        err.message || gf.t("orderUpdateFailed"),
+                        err.message || gf.gettext("Failed to update order"),
                         "danger",
                     );
                 }
@@ -1906,13 +1869,19 @@
                 return;
             }
             try {
-                const data = await postJson(meta.urls.bulkUpdate, {
-                    order_ids: Array.from(selectedIds),
-                    field,
-                    value,
-                });
+                const data = await gf.requestJson(
+                    meta.urls.bulkUpdate,
+                    {
+                        order_ids: Array.from(selectedIds),
+                        field,
+                        value,
+                    },
+                    "POST",
+                );
                 gf.showToast(
-                    gf.t("orderBulkUpdated", { count: data.updated }),
+                    gf.gettext("Updated %(count)s order(s)", {
+                        count: data.updated,
+                    }),
                     "success",
                 );
                 selectedIds.clear();
@@ -1920,7 +1889,7 @@
                 dt.ajax.reload(null, false);
             } catch (err) {
                 gf.showToast(
-                    err.message || gf.t("orderUpdateFailed"),
+                    err.message || gf.gettext("Failed to update order"),
                     "danger",
                 );
             }

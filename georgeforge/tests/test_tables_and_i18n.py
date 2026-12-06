@@ -558,19 +558,7 @@ class OrdersDataApiTests(TestCase):
 
     def test_urls_included_only_on_scope_all(self):
         self.client.force_login(self.users["manager"])
-        expected_url_keys = {
-            "status",
-            "paid",
-            "quantity",
-            "price",
-            "system",
-            "estimated_date",
-            "created_at",
-            "delivered_at",
-            "deposit_taken",
-            "profit_percent",
-            "notes",
-        }
+        expected_url_keys = {"update"}
 
         for bucket in ("active", "completed", "all"):
             rows = self.client.get(self.url, {"scope": "all", "bucket": bucket}).json()[
@@ -985,46 +973,55 @@ class OrderUpdateEndpointsTests(TestCase):
             estimated_delivery_date="",
         )
 
-    def test_order_update_paid(self):
-        url = reverse("georgeforge:order_update_paid", args=[self.order.id])
+    def _patch_order(self, order_id, payload):
+        url = reverse("georgeforge:order_update", args=[order_id])
+        return self.client.patch(
+            url,
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
 
-        resp = self.client.post(url, {"value": "1,234.50"})
+    def test_order_update_paid(self):
+        resp = self._patch_order(self.order.id, {"paid": "1,234.50"})
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
         self.assertTrue(payload["success"])
-        self.assertEqual(payload["paid"], "1234.50")
-        self.assertEqual(payload["totalcost"], "20000.00")
-        self.assertEqual(payload["deposit"], "5000.00")
+        self.assertEqual(payload["order"]["paid"], "1234.50")
+        self.assertEqual(payload["order"]["totalcost"], "20000.00")
+        self.assertEqual(payload["order"]["deposit"], "5000.00")
         self.order.refresh_from_db()
         self.assertEqual(self.order.paid, Decimal("1234.50"))
 
-        # Reject negative and invalid values with 400.
-        for bad_value in ("-10.00", "not-a-number", "NaN", ""):
-            bad_resp = self.client.post(url, {"value": bad_value})
+        # Reject negative, invalid, and oversized (> max_digits) values with 400.
+        for bad_value in ("-10.00", "not-a-number", "NaN", "", "9" * 26):
+            bad_resp = self._patch_order(self.order.id, {"paid": bad_value})
             self.assertEqual(
                 bad_resp.status_code, 400, f"Expected 400 for {bad_value!r}"
             )
 
-    def test_order_update_system(self):
-        url = reverse("georgeforge:order_update_system", args=[self.order.id])
+        # Reject empty patch payload
+        self.assertEqual(self._patch_order(self.order.id, {}).status_code, 400)
 
+    def test_order_update_system(self):
         # Valid enabled delivery system
-        resp = self.client.post(url, {"value": str(self.systems["amarr"].id)})
+        resp = self._patch_order(
+            self.order.id, {"deliverysystem_id": self.systems["amarr"].id}
+        )
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
         self.assertTrue(payload["success"])
-        self.assertEqual(payload["display"], "Amarr")
+        self.assertEqual(payload["order"]["delivery_system_name"], "Amarr")
         self.order.refresh_from_db()
         self.assertEqual(self.order.deliverysystem_id, self.systems["amarr"].id)
 
         # Disabled delivery system -> 400
-        resp_disabled = self.client.post(
-            url, {"value": str(self.systems["dodixie"].id)}
+        resp_disabled = self._patch_order(
+            self.order.id, {"deliverysystem_id": self.systems["dodixie"].id}
         )
         self.assertEqual(resp_disabled.status_code, 400)
 
         # Unknown system ID -> 400
-        resp_unknown = self.client.post(url, {"value": "99999999"})
+        resp_unknown = self._patch_order(self.order.id, {"deliverysystem_id": 99999999})
         self.assertEqual(resp_unknown.status_code, 400)
 
     @patch("georgeforge.views.Order.cancel_invoice")
@@ -1070,8 +1067,9 @@ class OrderUpdateEndpointsTests(TestCase):
             cart_session_id="different-session",
         )
 
-        url = reverse("georgeforge:order_update_status", args=[self.order.id])
-        resp = self.client.post(url, {"value": str(Order.OrderStatus.DEPOSIT_RECIEVED)})
+        resp = self._patch_order(
+            self.order.id, {"status": int(Order.OrderStatus.DEPOSIT_RECIEVED)}
+        )
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
         self.assertTrue(payload["success"])
@@ -1095,30 +1093,43 @@ class OrderUpdateEndpointsTests(TestCase):
 
     @patch("georgeforge.views.send_deliverydateupdate_dm")
     def test_order_update_estimated_date(self, mock_eta_dm):
-        url = reverse("georgeforge:order_update_estimated_date", args=[self.order.id])
-
-        resp_set = self.client.post(url, {"value": " 2026-07-04 "})
+        resp_set = self._patch_order(
+            self.order.id, {"estimated_delivery_date": " 2026-07-04 "}
+        )
         self.assertEqual(resp_set.status_code, 200)
-        self.assertEqual(resp_set.json()["newValue"], "2026-07-04")
+        self.assertEqual(
+            resp_set.json()["order"]["estimated_delivery_date"], "2026-07-04"
+        )
         self.order.refresh_from_db()
         self.assertEqual(self.order.estimated_delivery_date, "2026-07-04")
         self.assertEqual(mock_eta_dm.call_count, 1)
 
-        resp_clear = self.client.post(url, {"value": "   "})
+        resp_clear = self._patch_order(
+            self.order.id, {"estimated_delivery_date": "   "}
+        )
         self.assertEqual(resp_clear.status_code, 200)
-        self.assertEqual(resp_clear.json()["newValue"], "")
+        self.assertEqual(resp_clear.json()["order"]["estimated_delivery_date"], "")
         self.order.refresh_from_db()
         self.assertEqual(self.order.estimated_delivery_date, "")
         self.assertEqual(mock_eta_dm.call_count, 2)
 
+        # Reject ETA longer than model max_length=50
+        resp_too_long = self._patch_order(
+            self.order.id, {"estimated_delivery_date": "x" * 51}
+        )
+        self.assertEqual(resp_too_long.status_code, 400)
+
     @patch("georgeforge.views.send_statusupdate_dm")
     def test_status_delivered_auto_sets_delivery_date(self, _mock_dm):
-        url = reverse("georgeforge:order_update_status", args=[self.order.id])
-        resp = self.client.post(url, {"value": str(Order.OrderStatus.DELIVERED)})
+        resp = self._patch_order(
+            self.order.id, {"status": int(Order.OrderStatus.DELIVERED)}
+        )
         self.assertEqual(resp.status_code, 200)
         self.order.refresh_from_db()
         self.assertEqual(self.order.delivered_at, timezone.localdate())
-        self.assertEqual(resp.json()["deliveredAt"], timezone.localdate().isoformat())
+        self.assertEqual(
+            resp.json()["order"]["delivered_at"], timezone.localdate().isoformat()
+        )
 
     def test_order_update_price_and_quantity_with_discount(self):
         self.order.discount_amount = Decimal("2000.00")
@@ -1127,8 +1138,7 @@ class OrderUpdateEndpointsTests(TestCase):
         self.order.profit_percent = Decimal("10.00")
         self.order.save()
 
-        price_url = reverse("georgeforge:order_update_price", args=[self.order.id])
-        resp = self.client.post(price_url, {"value": "15,000"})
+        resp = self._patch_order(self.order.id, {"price": "15,000"})
         self.assertEqual(resp.status_code, 200)
         self.order.refresh_from_db()
         self.assertEqual(self.order.price, Decimal("15000.00"))
@@ -1137,22 +1147,26 @@ class OrderUpdateEndpointsTests(TestCase):
         self.assertEqual(self.order.profit_amount, Decimal("2800.00"))
 
         # Allow 0 price (e.g. Corp Spare Stock)
-        resp_zero = self.client.post(price_url, {"value": "0"})
+        resp_zero = self._patch_order(self.order.id, {"price": "0"})
         self.assertEqual(resp_zero.status_code, 200)
         self.order.refresh_from_db()
         self.assertEqual(self.order.totalcost, Decimal("0.00"))
         self.assertEqual(self.order.deposit, Decimal("0.00"))
 
-        # Reject negative price
-        self.assertEqual(self.client.post(price_url, {"value": "-1"}).status_code, 400)
+        # Reject negative and oversized (> max_digits=15) price
+        self.assertEqual(
+            self._patch_order(self.order.id, {"price": "-1"}).status_code, 400
+        )
+        self.assertEqual(
+            self._patch_order(self.order.id, {"price": "9" * 16}).status_code, 400
+        )
 
         # Quantity update recalculates totals
         self.order.price = Decimal("10000.00")
         self.order.discount_amount = Decimal("0.00")
         self.order.original_price = None
         self.order.save()
-        qty_url = reverse("georgeforge:order_update_quantity", args=[self.order.id])
-        resp_qty = self.client.post(qty_url, {"value": "3"})
+        resp_qty = self._patch_order(self.order.id, {"quantity": 3})
         self.assertEqual(resp_qty.status_code, 200)
         self.order.refresh_from_db()
         self.assertEqual(self.order.quantity, 3)
@@ -1160,54 +1174,59 @@ class OrderUpdateEndpointsTests(TestCase):
 
     def test_order_update_dates_deposit_taken_profit_and_notes(self):
         # Order date
-        date_url = reverse("georgeforge:order_update_created_at", args=[self.order.id])
         self.assertEqual(
-            self.client.post(date_url, {"value": "2026-05-01"}).status_code, 200
+            self._patch_order(self.order.id, {"created_at": "2026-05-01"}).status_code,
+            200,
         )
         self.assertEqual(
-            self.client.post(date_url, {"value": "not-a-date"}).status_code, 400
+            self._patch_order(self.order.id, {"created_at": "not-a-date"}).status_code,
+            400,
         )
 
         # Delivery date
-        deliv_url = reverse(
-            "georgeforge:order_update_delivered_at", args=[self.order.id]
-        )
-        resp_d = self.client.post(deliv_url, {"value": "2026-05-11"})
+        resp_d = self._patch_order(self.order.id, {"delivered_at": "2026-05-11"})
         self.assertEqual(resp_d.status_code, 200)
-        self.assertEqual(resp_d.json()["timeToComplete"], 10)
-        self.assertEqual(self.client.post(deliv_url, {"value": ""}).status_code, 200)
+        self.assertEqual(resp_d.json()["order"]["time_to_complete"], 10)
+        self.assertEqual(
+            self._patch_order(self.order.id, {"delivered_at": ""}).status_code, 200
+        )
         self.order.refresh_from_db()
         self.assertIsNone(self.order.delivered_at)
 
         # Deposit taken from Master
-        taken_url = reverse(
-            "georgeforge:order_update_deposit_taken", args=[self.order.id]
-        )
         self.assertEqual(
-            self.client.post(taken_url, {"value": "true"}).status_code, 200
+            self._patch_order(
+                self.order.id, {"deposit_taken_from_master": True}
+            ).status_code,
+            200,
         )
         self.order.refresh_from_db()
         self.assertTrue(self.order.deposit_taken_from_master)
         self.assertEqual(
-            self.client.post(taken_url, {"value": "maybe"}).status_code, 400
+            self._patch_order(
+                self.order.id, {"deposit_taken_from_master": "maybe"}
+            ).status_code,
+            400,
         )
 
         # Profit %
-        profit_url = reverse(
-            "georgeforge:order_update_profit_percent", args=[self.order.id]
-        )
-        resp_p = self.client.post(profit_url, {"value": "12%"})
+        resp_p = self._patch_order(self.order.id, {"profit_percent": "12%"})
         self.assertEqual(resp_p.status_code, 200)
-        self.assertEqual(Decimal(resp_p.json()["profitAmount"]), Decimal("2400.00"))
-        self.assertEqual(self.client.post(profit_url, {"value": ""}).status_code, 200)
+        self.assertEqual(
+            Decimal(resp_p.json()["order"]["profit_amount"]), Decimal("2400.00")
+        )
+        self.assertEqual(
+            self._patch_order(self.order.id, {"profit_percent": ""}).status_code, 200
+        )
         self.order.refresh_from_db()
         self.assertIsNone(self.order.profit_percent)
-        self.assertEqual(self.client.post(profit_url, {"value": "-5"}).status_code, 400)
+        self.assertEqual(
+            self._patch_order(self.order.id, {"profit_percent": "-5"}).status_code, 400
+        )
 
         # Notes
-        notes_url = reverse("georgeforge:order_update_notes", args=[self.order.id])
-        resp_n = self.client.post(
-            notes_url, {"value": "Contract 235815387 Sold to Pilot Alpha"}
+        resp_n = self._patch_order(
+            self.order.id, {"notes": "Contract 235815387 Sold to Pilot Alpha"}
         )
         self.assertEqual(resp_n.status_code, 200)
         self.order.refresh_from_db()
@@ -1452,6 +1471,8 @@ class ViewsTemplatesAndI18nTests(TestCase):
         all_templates = {t.name for t in resp_all.templates if t.name}
         self.assertIn("bundles/datatables-2-js-bs5.html", all_templates)
         self.assertIn("bundles/datatables-2-css-bs5.html", all_templates)
+        self.assertIn("georgeforge/bundles/tom-select-js.html", all_templates)
+        self.assertIn("georgeforge/bundles/tom-select-css.html", all_templates)
         self.assertNotIn("bundles/datatables-js-bs5.html", all_templates)
 
         all_html = resp_all.content.decode("utf-8")
@@ -1460,8 +1481,13 @@ class ViewsTemplatesAndI18nTests(TestCase):
         self.assertIn("gf-bulk-bar", all_html)
         self.assertIn("gf-create-order-modal", all_html)
         self.assertIn("georgeforge/js/manage-orders.js", all_html)
+        self.assertIn(reverse("georgeforge:javascript-catalog"), all_html)
         self.assertNotIn("x-editable", all_html)
         self.assertNotIn("bootstrap-editable", all_html)
+
+        resp_jsi18n = self.client.get(reverse("georgeforge:javascript-catalog"))
+        self.assertEqual(resp_jsi18n.status_code, 200)
+        self.assertIn("gettext", resp_jsi18n.content.decode("utf-8"))
 
     def test_georgeforge_config_dt_language_url_en_and_de(self):
         self.client.force_login(self.users["buyer"])
