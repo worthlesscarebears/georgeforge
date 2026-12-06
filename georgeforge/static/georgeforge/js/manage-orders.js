@@ -1168,6 +1168,10 @@
         const selectedIds = new Set();
 
         const bucketTabsEl = document.getElementById("gf-bucket-tabs");
+        const toolbarRowEl = document.getElementById("gf-toolbar-row");
+        const toolbarControlsEl = document.getElementById(
+            "gf-toolbar-controls",
+        );
         const searchInputEl = document.getElementById("gf-search-input");
         const pageLengthEl = document.getElementById("gf-page-length");
         const filtersBtnEl = document.getElementById("gf-filters-btn");
@@ -1189,6 +1193,39 @@
         const bulkBarEl = document.getElementById("gf-bulk-bar");
         const bulkCountEl = document.getElementById("gf-bulk-count");
         const bulkClearBtn = document.getElementById("gf-bulk-clear");
+
+        function layoutActiveFilterChips() {
+            if (!toolbarRowEl || !activeChipsEl || !toolbarControlsEl) {
+                return;
+            }
+            const children = Array.from(activeChipsEl.children);
+            if (!children.length) {
+                toolbarRowEl.classList.remove("gf-chips-wrapped");
+                return;
+            }
+            if (window.innerWidth < 576) {
+                toolbarRowEl.classList.add("gf-chips-wrapped");
+                return;
+            }
+            const minSearchWidth = 220;
+            const toolbarGaps = 16;
+            const chipGap = 4;
+            const rowWidth = toolbarRowEl.clientWidth;
+            const controlsWidth = toolbarControlsEl.offsetWidth;
+            const availableForChips =
+                rowWidth - controlsWidth - minSearchWidth - toolbarGaps;
+            const neededWidth =
+                children.reduce(
+                    (sum, el) =>
+                        sum + Math.ceil(el.getBoundingClientRect().width),
+                    0,
+                ) +
+                Math.max(0, children.length - 1) * chipGap;
+            toolbarRowEl.classList.toggle(
+                "gf-chips-wrapped",
+                neededWidth > availableForChips,
+            );
+        }
 
         function renderActiveFilterChips() {
             const chips = [];
@@ -1255,6 +1292,8 @@
             if (activeChipsEl) {
                 if (!chips.length) {
                     activeChipsEl.innerHTML = "";
+                    activeChipsEl.classList.add("d-none");
+                    activeChipsEl.classList.remove("d-flex");
                 } else {
                     let html = chips
                         .map(
@@ -1266,11 +1305,14 @@
                         )
                         .join("");
                     if (chips.length > 1) {
-                        html += `<button type="button" class="btn btn-link btn-sm p-0 ms-1 text-decoration-none" data-gf-clear-filter="all">Clear all</button>`;
+                        html += `<button type="button" class="btn btn-link btn-sm p-0 ms-1 text-decoration-none flex-shrink-0" data-gf-clear-filter="all">Clear all</button>`;
                     }
                     activeChipsEl.innerHTML = html;
+                    activeChipsEl.classList.remove("d-none");
+                    activeChipsEl.classList.add("d-flex");
                 }
             }
+            layoutActiveFilterChips();
             requestAnimationFrame(sizeTableToViewport);
         }
 
@@ -1490,7 +1532,10 @@
         renderActiveFilterChips();
         requestAnimationFrame(sizeTableToViewport);
 
-        const debouncedResize = debounce(sizeTableToViewport, 120);
+        const debouncedResize = debounce(() => {
+            layoutActiveFilterChips();
+            sizeTableToViewport();
+        }, 120);
         window.addEventListener("resize", debouncedResize);
         if (typeof ResizeObserver === "function") {
             const observedHost =
