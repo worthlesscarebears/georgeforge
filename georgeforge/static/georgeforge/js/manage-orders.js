@@ -1542,6 +1542,65 @@
             dt.search("").draw();
         }
 
+        const exportCsvBtn = document.getElementById("gf-export-csv");
+        if (exportCsvBtn && meta.urls.exportCsv) {
+            exportCsvBtn.addEventListener("click", () => {
+                const params = new URLSearchParams();
+                params.set("bucket", currentBucket);
+                const statusState = readMultiFilter(statusFilterEl);
+                if (statusState.active) {
+                    params.set("status_filter", statusState.values.join(","));
+                }
+                const groupState = readMultiFilter(groupFilterEl);
+                if (groupState.active) {
+                    params.set("group_filter", groupState.values.join(","));
+                }
+                const depositState = readMultiFilter(depositMasterFilterEl);
+                if (depositState.active) {
+                    params.set(
+                        "deposit_master_filter",
+                        depositState.values.join(","),
+                    );
+                }
+                if (orderFromEl && orderFromEl.value) {
+                    params.set("order_date_from", orderFromEl.value);
+                }
+                if (orderToEl && orderToEl.value) {
+                    params.set("order_date_to", orderToEl.value);
+                }
+                if (deliveryFromEl && deliveryFromEl.value) {
+                    params.set("delivery_date_from", deliveryFromEl.value);
+                }
+                if (deliveryToEl && deliveryToEl.value) {
+                    params.set("delivery_date_to", deliveryToEl.value);
+                }
+                const searchVal = (
+                    (searchInputEl && searchInputEl.value) ||
+                    dt.search() ||
+                    ""
+                ).trim();
+                if (searchVal) {
+                    params.set("search[value]", searchVal);
+                }
+                const currentOrder = dt.order() || [];
+                const dtSettings = dt.settings()[0];
+                const aoColumns = (dtSettings && dtSettings.aoColumns) || [];
+                currentOrder.forEach((entry, idx) => {
+                    const colIdx = Number(entry[0]);
+                    const dir = String(entry[1] || "asc");
+                    params.set(`order[${idx}][column]`, String(colIdx));
+                    params.set(`order[${idx}][dir]`, dir);
+                    const colDef = aoColumns[colIdx];
+                    if (colDef && typeof colDef.data === "string") {
+                        params.set(`columns[${colIdx}][data]`, colDef.data);
+                    }
+                });
+                window.location.assign(
+                    `${meta.urls.exportCsv}?${params.toString()}`,
+                );
+            });
+        }
+
         if (resetFiltersBtn) {
             resetFiltersBtn.addEventListener("click", resetAllFilters);
         }

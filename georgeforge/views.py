@@ -33,7 +33,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import Coalesce
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import redirect, render
 from django.template.defaultfilters import pluralize
 from django.urls import reverse
@@ -924,6 +924,7 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
                 "bulkUpdate": reverse("georgeforge:order_bulk_update"),
                 "lookupItems": reverse("georgeforge:order_lookup_items"),
                 "lookupUsers": reverse("georgeforge:order_lookup_users"),
+                "exportCsv": reverse("georgeforge:orders_export_csv"),
             },
         },
     }
@@ -1044,23 +1045,30 @@ def _serialize_order_row(order: Order, *, is_admin: bool) -> dict:
     return row
 
 
-@login_required
-@require_GET
-def orders_data(request: WSGIRequest) -> JsonResponse:
-    """Server-side DataTables 2 JSON endpoint for orders."""
-    query_form = OrdersDataQueryForm(request.GET)
-    if not query_form.is_valid():
-        return JsonResponse({"error": first_form_error(query_form)}, status=400)
+class _CsvEchoBuffer:
+    """Minimal file-like buffer for streaming csv.writer rows."""
 
-    cd = query_form.cleaned_data
+    def write(self, value: str) -> str:
+        return value
+
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe_cell(value) -> str:
+    """Neutralize spreadsheet formula prefixes in free-text CSV cells."""
+    if value is None:
+        return ""
+    text = str(value)
+    if text and text[0] in _CSV_FORMULA_PREFIXES:
+        return f"'{text}"
+    return text
+
+
+def _build_orders_querysets(request: WSGIRequest, cd: dict):
+    """Build (base_qs, filtered_qs, has_filter) from validated OrdersDataQueryForm data."""
     scope = cd["scope"]
     bucket = cd["bucket"]
-
-    if scope == "mine":
-        if not request.user.has_perm("georgeforge.place_order"):
-            return JsonResponse({"error": str(_("Permission denied"))}, status=403)
-    elif not request.user.has_perm("georgeforge.manage_store"):
-        return JsonResponse({"error": str(_("Permission denied"))}, status=403)
 
     base_qs = Order.objects.select_related(*ORDER_SELECT_RELATED)
     if scope == "mine":
@@ -1115,7 +1123,9 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
             filtered_qs = filtered_qs.filter(delivered_at__lte=cd["delivery_date_to"])
             has_filter = True
 
-    search_value = (request.GET.get("search[value]") or "").strip()
+    search_value = (
+        request.GET.get("search[value]") or request.GET.get("search") or ""
+    ).strip()
     if search_value:
         has_filter = True
         search_q = (
@@ -1147,18 +1157,11 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
 
         filtered_qs = filtered_qs.filter(search_q)
 
-    summary = None
-    if scope == "all":
-        records_filtered, summary = _compute_orders_summary(filtered_qs)
-        records_total = base_qs.count() if has_filter else records_filtered
-    else:
-        records_total = base_qs.count()
-        records_filtered = filtered_qs.count() if has_filter else records_total
+    return base_qs, filtered_qs, has_filter
 
-    draw = cd["draw"]
-    start = cd["start"]
-    length = cd["length"]
 
+def _apply_orders_ordering(request: WSGIRequest, filtered_qs, scope: str):
+    """Apply DataTables 2 ordering and computed-column annotations to an Order queryset."""
     sort_field_map = {
         "id": "id",
         "created_at": "created_at",
@@ -1281,7 +1284,42 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
     elif not any(field.lstrip("-") == "id" for field in order_by_fields):
         order_by_fields.append("-id")
 
-    page = filtered_qs.order_by(*order_by_fields)[start : start + length]
+    return filtered_qs.order_by(*order_by_fields)
+
+
+@login_required
+@require_GET
+def orders_data(request: WSGIRequest) -> JsonResponse:
+    """Server-side DataTables 2 JSON endpoint for orders."""
+    query_form = OrdersDataQueryForm(request.GET)
+    if not query_form.is_valid():
+        return JsonResponse({"error": first_form_error(query_form)}, status=400)
+
+    cd = query_form.cleaned_data
+    scope = cd["scope"]
+
+    if scope == "mine":
+        if not request.user.has_perm("georgeforge.place_order"):
+            return JsonResponse({"error": str(_("Permission denied"))}, status=403)
+    elif not request.user.has_perm("georgeforge.manage_store"):
+        return JsonResponse({"error": str(_("Permission denied"))}, status=403)
+
+    base_qs, filtered_qs, has_filter = _build_orders_querysets(request, cd)
+
+    summary = None
+    if scope == "all":
+        records_filtered, summary = _compute_orders_summary(filtered_qs)
+        records_total = base_qs.count() if has_filter else records_filtered
+    else:
+        records_total = base_qs.count()
+        records_filtered = filtered_qs.count() if has_filter else records_total
+
+    draw = cd["draw"]
+    start = cd["start"]
+    length = cd["length"]
+
+    ordered_qs = _apply_orders_ordering(request, filtered_qs, scope)
+    page = ordered_qs[start : start + length]
     is_admin = scope == "all"
     data = [_serialize_order_row(order, is_admin=is_admin) for order in page]
 
@@ -1295,6 +1333,88 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         response_payload["summary"] = summary
 
     return JsonResponse(response_payload)
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_GET
+def orders_export_csv(request: WSGIRequest) -> StreamingHttpResponse:
+    """Stream filtered and sorted Manage Orders rows as a UTF-8 CSV download."""
+    params = request.GET.copy()
+    params["scope"] = "all"
+    if not params.get("bucket"):
+        params["bucket"] = "all"
+
+    query_form = OrdersDataQueryForm(params)
+    if not query_form.is_valid():
+        return JsonResponse({"error": first_form_error(query_form)}, status=400)
+
+    cd = query_form.cleaned_data
+    _base_qs, filtered_qs, _has_filter = _build_orders_querysets(request, cd)
+    ordered_qs = _apply_orders_ordering(request, filtered_qs, "all")
+
+    headers = [
+        str(_("#")),
+        str(_("Order Date")),
+        str(_("Pilot")),
+        str(_("Item")),
+        str(_("Group")),
+        str(_("Qty")),
+        str(_("Price / Hull")),
+        str(_("Sub Total")),
+        str(_("Total")),
+        str(_("Deposit")),
+        str(_("Deposit Taken from Master Wallet")),
+        str(_("Remaining")),
+        str(_("Status")),
+        str(_("ETA")),
+        str(_("Delivery Date")),
+        str(_("Time to Complete (Days)")),
+        str(_("System")),
+        str(_("Notes")),
+    ]
+
+    def row_stream():
+        writer = csv.writer(_CsvEchoBuffer())
+        yield writer.writerow(headers)
+        for order in ordered_qs.iterator(chunk_size=500):
+            main_character = getattr(
+                getattr(order.user, "profile", None), "main_character", None
+            )
+            pilot_name = (
+                main_character.character_name if main_character else order.user.username
+            )
+            ttc = order.time_to_complete
+            yield writer.writerow(
+                [
+                    order.id,
+                    _order_date_iso(order.created_at),
+                    _csv_safe_cell(pilot_name),
+                    _csv_safe_cell(order.eve_type.name),
+                    _csv_safe_cell(_order_group_label(order.eve_type)),
+                    order.quantity,
+                    str(order.price),
+                    str(order.subtotal),
+                    str(order.effective_total),
+                    str(order.paid),
+                    str(_("Yes")) if order.deposit_taken_from_master else str(_("No")),
+                    str(order.remaining),
+                    _csv_safe_cell(order.get_status_display()),
+                    _csv_safe_cell(order.estimated_delivery_date),
+                    order.delivered_at.isoformat() if order.delivered_at else "",
+                    "" if ttc is None else ttc,
+                    _csv_safe_cell(order.deliverysystem.name),
+                    _csv_safe_cell(order.notes),
+                ]
+            )
+
+    today_str = timezone.localdate().isoformat()
+    filename = f"georgeforge-orders-{cd['bucket']}-{today_str}.csv"
+    response = StreamingHttpResponse(
+        row_stream(), content_type="text/csv; charset=utf-8"
+    )
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
 
 
 def _recalculate_order_totals(order: Order) -> None:

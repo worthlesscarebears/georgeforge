@@ -1,6 +1,8 @@
 """Tests for server-side DataTables 2 orders API, inline order updates, icons, and i18n."""
 
 # Standard Library
+import csv
+import io
 import json
 import re
 from datetime import date, datetime
@@ -897,6 +899,110 @@ class OrdersDataApiTests(TestCase):
         self.assertEqual(len(order_queries_small), 2)
         self.assertEqual(len(order_queries_large), 2)
 
+    def test_orders_export_csv_permissions_filters_sorting_and_safety(self):
+        export_url = reverse("georgeforge:orders_export_csv")
+
+        # Unauthenticated and non-manager users are redirected away
+        self.assertEqual(self.client.get(export_url).status_code, 302)
+        self.client.force_login(self.users["buyer"])
+        self.assertEqual(self.client.get(export_url).status_code, 302)
+
+        self.client.force_login(self.users["manager"])
+
+        # Set formula-like note & explicit dates/flags to verify safety and columns
+        Order.objects.filter(pk=self.order_buyer_pending.pk).update(
+            notes="=SUM(A1:A2)",
+            deposit_taken_from_master=True,
+            created_at=datetime(2026, 5, 1, 12, 0, tzinfo=dt_timezone.utc),
+        )
+        Order.objects.filter(pk=self.order_buyer_delivered.pk).update(
+            created_at=datetime(2026, 4, 1, 12, 0, tzinfo=dt_timezone.utc),
+            delivered_at=date(2026, 4, 15),
+        )
+
+        # Export all orders
+        resp_all = self.client.get(export_url, {"bucket": "all"})
+        self.assertEqual(resp_all.status_code, 200)
+        self.assertTrue(resp_all["Content-Type"].startswith("text/csv"))
+        self.assertIn(
+            'attachment; filename="georgeforge-orders-all-',
+            resp_all["Content-Disposition"],
+        )
+        csv_text = b"".join(resp_all.streaming_content).decode("utf-8")
+        rows = list(csv.reader(io.StringIO(csv_text)))
+        self.assertEqual(
+            rows[0],
+            [
+                "#",
+                "Order Date",
+                "Pilot",
+                "Item",
+                "Group",
+                "Qty",
+                "Price / Hull",
+                "Sub Total",
+                "Total",
+                "Deposit",
+                "Deposit Taken from Master Wallet",
+                "Remaining",
+                "Status",
+                "ETA",
+                "Delivery Date",
+                "Time to Complete (Days)",
+                "System",
+                "Notes",
+            ],
+        )
+        # Header + all 6 seeded orders
+        self.assertEqual(len(rows), 7)
+        by_id = {int(r[0]): r for r in rows[1:]}
+
+        # Pending order: formula neutralized in Notes, numeric fields untouched, Yes for Master Wallet
+        pending_row = by_id[self.order_buyer_pending.id]
+        self.assertEqual(pending_row[1], "2026-05-01")
+        self.assertEqual(pending_row[10], "Yes")
+        self.assertEqual(pending_row[17], "'=SUM(A1:A2)")
+
+        # Delivered order: time_to_complete = 14 days
+        delivered_row = by_id[self.order_buyer_delivered.id]
+        self.assertEqual(delivered_row[14], "2026-04-15")
+        self.assertEqual(delivered_row[15], "14")
+
+        # Rejected order: effective total & remaining are 0.00
+        rejected_row = by_id[self.order_other_rejected.id]
+        self.assertEqual(rejected_row[8], "0.00")
+        self.assertEqual(rejected_row[11], "0.00")
+
+        # Filtered + sorted export (multi-status OR + sort by quantity asc)
+        resp_filtered = self.client.get(
+            export_url,
+            {
+                "bucket": "active",
+                "status_filter": (
+                    f"{Order.OrderStatus.PENDING},{Order.OrderStatus.BUILDING_PARTS}"
+                ),
+                "columns[6][data]": "quantity",
+                "order[0][column]": "6",
+                "order[0][dir]": "asc",
+            },
+        )
+        self.assertEqual(resp_filtered.status_code, 200)
+        filtered_rows = list(
+            csv.reader(
+                io.StringIO(b"".join(resp_filtered.streaming_content).decode("utf-8"))
+            )
+        )
+        # Pending (qty=2) then Building Parts (qty=3)
+        self.assertEqual(
+            [int(r[0]) for r in filtered_rows[1:]],
+            [self.order_buyer_pending.id, self.order_other_active.id],
+        )
+
+        # Invalid bucket -> 400
+        self.assertEqual(
+            self.client.get(export_url, {"bucket": "bogus"}).status_code, 400
+        )
+
 
 class EveTypeIconTests(TestCase):
     """Tests for evetype_icon template filter and helper functions."""
@@ -1437,6 +1543,8 @@ class ViewsTemplatesAndI18nTests(TestCase):
         self.assertIn("gf-summary-bar", all_html)
         self.assertIn("gf-bulk-bar", all_html)
         self.assertIn("gf-create-order-modal", all_html)
+        self.assertIn("gf-export-csv", all_html)
+        self.assertIn(reverse("georgeforge:orders_export_csv"), all_html)
         self.assertIn("georgeforge/js/manage-orders.js", all_html)
         self.assertIn(reverse("georgeforge:javascript-catalog"), all_html)
         self.assertNotIn("x-editable", all_html)

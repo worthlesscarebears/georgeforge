@@ -20,6 +20,7 @@ urlpatterns = [
     path("checkout/prepare", views.checkout_prepare, name="checkout_prepare"),
     path("orders", views.my_orders, name="my_orders"),
     path("orders/all", views.all_orders, name="all_orders"),
+    path("orders/all/export", views.orders_export_csv, name="orders_export_csv"),
     path("api/cart/checkout", views.cart_checkout_api, name="cart_checkout_api"),
     path("api/orders/data", views.orders_data, name="orders_data"),
     path("api/orders/create", views.order_create, name="order_create"),
