@@ -235,6 +235,7 @@
 .gf-filter-chip {
     display: inline-flex;
     align-items: center;
+    flex-shrink: 0;
     gap: 0.3rem;
     max-width: 100%;
     padding: 0.18rem 0.5rem;

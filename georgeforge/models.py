@@ -513,7 +513,6 @@ class Order(models.Model):
     created_at = models.DateTimeField(
         _("Order Date"),
         default=timezone.now,
-        db_index=True,
         help_text=_("Date and time the order was placed"),
     )
 
@@ -521,7 +520,6 @@ class Order(models.Model):
         _("Delivery Date"),
         null=True,
         blank=True,
-        db_index=True,
         help_text=_("Date when the order was delivered"),
     )
 

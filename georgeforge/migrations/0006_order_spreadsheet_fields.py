@@ -16,7 +16,6 @@ class Migration(migrations.Migration):
             model_name="order",
             name="created_at",
             field=models.DateTimeField(
-                db_index=True,
                 default=django.utils.timezone.now,
                 help_text="Date and time the order was placed",
                 verbose_name="Order Date",
@@ -27,7 +26,6 @@ class Migration(migrations.Migration):
             name="delivered_at",
             field=models.DateField(
                 blank=True,
-                db_index=True,
                 help_text="Date when the order was delivered",
                 null=True,
                 verbose_name="Delivery Date",

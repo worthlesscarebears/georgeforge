@@ -1433,8 +1433,29 @@ def _recalculate_order_totals(order: Order) -> None:
     order.deposit = min(order.deposit, order.totalcost)
 
 
-def _apply_status_transition(order: Order, status: int) -> list[dict]:
-    """Apply a status change to an order, handling delivery date, invoices, and DMs."""
+def _new_status_side_effects() -> dict:
+    """Create a collector for post-commit status-transition side effects."""
+    return {
+        "dm_orders": {},
+        "cancel_sessions": {},
+        "send_sessions": {},
+    }
+
+
+def _run_status_side_effects(side_effects: dict) -> None:
+    """Execute deduplicated DMs and invoice updates after DB changes commit."""
+    for order in side_effects["dm_orders"].values():
+        send_statusupdate_dm(order)
+    for order in side_effects["cancel_sessions"].values():
+        Order.cancel_invoice(order)
+    for order in side_effects["send_sessions"].values():
+        send_order_invoice(order)
+
+
+def _apply_status_transition(
+    order: Order, status: int, *, side_effects: dict | None = None
+) -> list[dict]:
+    """Apply a status change to an order and collect (or run) side effects."""
     old_status = order.status
     order.status = status
     if status == Order.OrderStatus.DELIVERED and order.delivered_at is None:
@@ -1444,6 +1465,10 @@ def _apply_status_transition(order: Order, status: int) -> list[dict]:
     updated_orders = [
         {"pk": order.pk, "status": status, "display": str(order.get_status_display())}
     ]
+
+    immediate = side_effects is None
+    if immediate:
+        side_effects = _new_status_side_effects()
 
     if order.status != old_status:
         if order.status == Order.OrderStatus.DEPOSIT_RECIEVED:
@@ -1456,7 +1481,7 @@ def _apply_status_transition(order: Order, status: int) -> list[dict]:
             for linked_order in linked_orders:
                 linked_order.status = Order.OrderStatus.DEPOSIT_RECIEVED
                 linked_order.save()
-                send_statusupdate_dm(linked_order)
+                side_effects["dm_orders"][linked_order.pk] = linked_order
                 updated_orders.append(
                     {
                         "pk": linked_order.pk,
@@ -1464,17 +1489,20 @@ def _apply_status_transition(order: Order, status: int) -> list[dict]:
                         "display": str(linked_order.get_status_display()),
                     }
                 )
-            send_statusupdate_dm(order)
-            Order.cancel_invoice(order)
+            side_effects["dm_orders"][order.pk] = order
+            side_effects["cancel_sessions"][order.cart_session_id] = order
         else:
-            send_statusupdate_dm(order)
+            side_effects["dm_orders"][order.pk] = order
             if order.status == Order.OrderStatus.AWAITING_DEPOSIT:
-                send_order_invoice(order)
+                side_effects["send_sessions"][order.cart_session_id] = order
             if order.status == Order.OrderStatus.REJECTED:
-                Order.cancel_invoice(order)
+                side_effects["cancel_sessions"][order.cart_session_id] = order
                 # Regenerate the session invoice for any remaining line items;
                 # no-op if nothing is left awaiting a deposit.
-                send_order_invoice(order)
+                side_effects["send_sessions"][order.cart_session_id] = order
+
+    if immediate:
+        _run_status_side_effects(side_effects)
 
     return updated_orders
 
@@ -1522,6 +1550,7 @@ def order_update(request: WSGIRequest, order_id: int) -> JsonResponse:
     cd = form.cleaned_data
     provided = form.provided_fields
     updated_orders: list[dict] = []
+    status_side_effects = _new_status_side_effects()
     old_eta = order.estimated_delivery_date
     eta_changed = False
     recalc_totals = False
@@ -1565,9 +1594,13 @@ def order_update(request: WSGIRequest, order_id: int) -> JsonResponse:
             eta_changed = new_eta != old_eta
 
         if "status" in provided:
-            updated_orders = _apply_status_transition(order, cd["status"])
+            updated_orders = _apply_status_transition(
+                order, cd["status"], side_effects=status_side_effects
+            )
         else:
             order.save()
+
+    _run_status_side_effects(status_side_effects)
 
     if eta_changed:
         send_deliverydateupdate_dm(order)
@@ -1622,6 +1655,7 @@ def order_bulk_update(request: WSGIRequest) -> JsonResponse:
         updated = orders_qs.update(delivered_at=parsed_value)
     else:
         updated_pks = set()
+        status_side_effects = _new_status_side_effects()
         with transaction.atomic():
             for order in orders:
                 # Re-fetch status in case a prior order in the same cart session
@@ -1630,8 +1664,11 @@ def order_bulk_update(request: WSGIRequest) -> JsonResponse:
                 if order.status == parsed_value:
                     updated_pks.add(order.pk)
                     continue
-                for entry in _apply_status_transition(order, parsed_value):
+                for entry in _apply_status_transition(
+                    order, parsed_value, side_effects=status_side_effects
+                ):
                     updated_pks.add(entry["pk"])
+        _run_status_side_effects(status_side_effects)
         updated = len(updated_pks)
 
     logger.info(f"Bulk updated {field} on {updated} order(s) by {request.user}")
@@ -1650,9 +1687,9 @@ def order_lookup_items(request: WSGIRequest) -> JsonResponse:
 
     for_sale_map = {
         fs.eve_type_id: fs
-        for fs in ForSale.objects.select_related("eve_type__group__category").filter(
-            eve_type__name__icontains=q
-        )[:25]
+        for fs in ForSale.objects.select_related("eve_type__group__category")
+        .filter(eve_type__published=1, eve_type__name__icontains=q)
+        .order_by("eve_type__name")[:25]
     }
     results = []
     seen_ids = set()

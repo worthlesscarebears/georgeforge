@@ -1376,6 +1376,66 @@ class OrderUpdateEndpointsTests(TestCase):
             400,
         )
 
+    @patch("georgeforge.tasks.Order.generate_invoice")
+    @patch("georgeforge.views.Order.cancel_invoice")
+    @patch("georgeforge.views.send_statusupdate_dm")
+    def test_bulk_reject_same_cart_session_skips_intermediate_invoice(
+        self, mock_dm, mock_cancel_invoice, mock_generate_invoice
+    ):
+        sibling = Order.objects.create(
+            user=self.users["buyer"],
+            price=Decimal("8000.00"),
+            totalcost=Decimal("8000.00"),
+            deposit=Decimal("2000.00"),
+            paid=Decimal("0.00"),
+            eve_type=self.types["rifter"],
+            quantity=1,
+            deliverysystem=self.systems["jita"],
+            status=Order.OrderStatus.AWAITING_DEPOSIT,
+            cart_session_id=self.order.cart_session_id,
+        )
+        url = reverse("georgeforge:order_bulk_update")
+        resp = self.client.post(
+            url,
+            data=json.dumps(
+                {
+                    "order_ids": [self.order.id, sibling.id],
+                    "field": "status",
+                    "value": Order.OrderStatus.REJECTED,
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["updated"], 2)
+        self.order.refresh_from_db()
+        sibling.refresh_from_db()
+        self.assertEqual(self.order.status, Order.OrderStatus.REJECTED)
+        self.assertEqual(sibling.status, Order.OrderStatus.REJECTED)
+        # Deduplicated per cart_session_id and evaluated after both rows are saved
+        self.assertEqual(mock_cancel_invoice.call_count, 1)
+        mock_generate_invoice.assert_not_called()
+        self.assertEqual(mock_dm.call_count, 2)
+
+    def test_send_order_invoice_skips_user_without_main_character(self):
+        # George Forge
+        from georgeforge.tasks import send_order_invoice
+
+        no_main_user = AuthUtils.create_user("no_main_pilot")
+        order = Order.objects.create(
+            user=no_main_user,
+            price=Decimal("10000.00"),
+            totalcost=Decimal("10000.00"),
+            deposit=Decimal("2500.00"),
+            paid=Decimal("0.00"),
+            eve_type=self.types["caracal"],
+            quantity=1,
+            deliverysystem=self.systems["jita"],
+            status=Order.OrderStatus.AWAITING_DEPOSIT,
+            cart_session_id="no-main-session",
+        )
+        self.assertEqual(send_order_invoice(order), 0)
+
     def test_lookup_and_manual_order_create(self):
         ForSale.objects.create(
             eve_type=self.types["cerberus"],
@@ -1383,8 +1443,20 @@ class OrderUpdateEndpointsTests(TestCase):
             price=Decimal("250000000.00"),
             deposit=Decimal("25000000.00"),
         )
+        unpublished_type = ItemType.objects.create(
+            id=999001,
+            name="Cerberus Test Unpublished",
+            group=self.types["cerberus"].group,
+            published=0,
+        )
+        ForSale.objects.create(
+            eve_type=unpublished_type,
+            description="Should never show in lookup",
+            price=Decimal("1.00"),
+            deposit=Decimal("0.00"),
+        )
 
-        # Item lookup returns store item with default price + non-store item
+        # Item lookup returns published store item with default price and skips unpublished
         resp_items = self.client.get(
             reverse("georgeforge:order_lookup_items"), {"q": "Cerb"}
         )

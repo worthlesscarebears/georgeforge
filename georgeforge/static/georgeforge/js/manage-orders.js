@@ -630,7 +630,7 @@
         } else if (field === "price" || field === "paid") {
             editorHtml =
                 `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input justify-content-end">` +
-                `<input type="number" min="0" step="0.01" class="form-control gf-editor-input" value="${gf.escapeHtml(current)}" />` +
+                `<input type="text" inputmode="decimal" class="form-control gf-editor-input" value="${gf.escapeHtml(current)}" />` +
                 `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
                 `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
                 `</div>`;
@@ -676,6 +676,8 @@
 
         const raw = forcedValue !== null ? forcedValue : input.value.trim();
 
+        let payloadValue = raw;
+
         if (field === "quantity") {
             const n = Number(raw);
             if (!Number.isInteger(n) || n < 1) {
@@ -687,8 +689,14 @@
                 return;
             }
         } else if (field === "price" || field === "paid") {
-            const n = Number(raw);
-            if (raw === "" || Number.isNaN(n) || !Number.isFinite(n) || n < 0) {
+            const normalized = raw.replace(/,/g, "");
+            const n = Number(normalized);
+            if (
+                normalized === "" ||
+                Number.isNaN(n) ||
+                !Number.isFinite(n) ||
+                n < 0
+            ) {
                 gf.showToast(
                     gf.gettext("Valid non-negative number is required"),
                     "danger",
@@ -696,6 +704,7 @@
                 if (input) input.focus();
                 return;
             }
+            payloadValue = normalized;
         }
 
         const controls = cell.querySelectorAll("input, textarea, button");
@@ -715,7 +724,7 @@
         };
 
         try {
-            await gf.requestJson(url, { [field]: raw }, "PATCH");
+            await gf.requestJson(url, { [field]: payloadValue }, "PATCH");
             gf.showToast(
                 gf.t(toastMap[field] || "orderStatusUpdated"),
                 "success",
@@ -828,8 +837,14 @@
 
         function updatePreview() {
             const qty = Math.max(0, parseInt(qtyEl.value || "0", 10) || 0);
-            const price = Math.max(0, parseFloat(priceEl.value || "0") || 0);
-            const paid = Math.max(0, parseFloat(paidEl.value || "0") || 0);
+            const price = Math.max(
+                0,
+                parseFloat((priceEl.value || "0").replace(/,/g, "")) || 0,
+            );
+            const paid = Math.max(
+                0,
+                parseFloat((paidEl.value || "0").replace(/,/g, "")) || 0,
+            );
             const status = Number(statusEl.value || 0);
 
             const total = status === REJECTED_STATUS ? 0 : qty * price;
@@ -1583,16 +1598,14 @@
                     params.set("search[value]", searchVal);
                 }
                 const currentOrder = dt.order() || [];
-                const dtSettings = dt.settings()[0];
-                const aoColumns = (dtSettings && dtSettings.aoColumns) || [];
                 currentOrder.forEach((entry, idx) => {
                     const colIdx = Number(entry[0]);
                     const dir = String(entry[1] || "asc");
                     params.set(`order[${idx}][column]`, String(colIdx));
                     params.set(`order[${idx}][dir]`, dir);
-                    const colDef = aoColumns[colIdx];
-                    if (colDef && typeof colDef.data === "string") {
-                        params.set(`columns[${colIdx}][data]`, colDef.data);
+                    const dataSrc = dt.column(colIdx).dataSrc();
+                    if (typeof dataSrc === "string") {
+                        params.set(`columns[${colIdx}][data]`, dataSrc);
                     }
                 });
                 window.location.assign(
@@ -1929,6 +1942,7 @@
             );
             if (bulkDeliveredApply && bulkDeliveredInput) {
                 bulkDeliveredApply.addEventListener("click", () => {
+                    if (!bulkDeliveredInput.value) return;
                     runBulkUpdate("delivered_at", bulkDeliveredInput.value);
                 });
             }
