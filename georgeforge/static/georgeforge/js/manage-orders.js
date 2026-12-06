@@ -1,0 +1,1714 @@
+(function () {
+    "use strict";
+
+    const COLVIS_STORAGE_KEY = "gf_manage_colvis_v1";
+    const BUCKET_STORAGE_KEY = "gf_manage_bucket_v1";
+    const REJECTED_STATUS = 60;
+    const DELIVERED_STATUS = 50;
+
+    function getHelper() {
+        return window.georgeforge;
+    }
+
+    function readMeta() {
+        const metaEl = document.getElementById("georgeforge-orders-meta");
+        if (!metaEl) {
+            return {
+                statuses: [],
+                deliverySystems: [],
+                itemGroups: [],
+                profitPresets: ["0", "1", "5", "10", "12"],
+                defaultProfitPercent: "",
+                managerCharacterName: "",
+                urls: {},
+            };
+        }
+        try {
+            const parsed = JSON.parse(metaEl.textContent || "{}");
+            return {
+                statuses: Array.isArray(parsed.statuses) ? parsed.statuses : [],
+                deliverySystems: Array.isArray(parsed.deliverySystems)
+                    ? parsed.deliverySystems
+                    : [],
+                itemGroups: Array.isArray(parsed.itemGroups)
+                    ? parsed.itemGroups
+                    : [],
+                profitPresets: Array.isArray(parsed.profitPresets)
+                    ? parsed.profitPresets
+                    : ["0", "1", "5", "10", "12"],
+                defaultProfitPercent: parsed.defaultProfitPercent || "",
+                managerCharacterName: parsed.managerCharacterName || "",
+                urls: parsed.urls || {},
+            };
+        } catch (_err) {
+            return {
+                statuses: [],
+                deliverySystems: [],
+                itemGroups: [],
+                profitPresets: ["0", "1", "5", "10", "12"],
+                defaultProfitPercent: "",
+                managerCharacterName: "",
+                urls: {},
+            };
+        }
+    }
+
+    function formatIsoDate(isoDate) {
+        if (!isoDate) {
+            return "";
+        }
+        const parts = String(isoDate).split("-");
+        if (parts.length !== 3) {
+            return String(isoDate);
+        }
+        const year = Number(parts[0]);
+        const month = Number(parts[1]) - 1;
+        const day = Number(parts[2]);
+        const dt = new Date(Date.UTC(year, month, day));
+        if (Number.isNaN(dt.getTime())) {
+            return String(isoDate);
+        }
+        const gf = getHelper();
+        const lang = (gf && gf.getConfig().languageCode) || undefined;
+        try {
+            return new Intl.DateTimeFormat(lang, {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+                timeZone: "UTC",
+            }).format(dt);
+        } catch (_err) {
+            return String(isoDate);
+        }
+    }
+
+    async function postFormUpdate(url, value) {
+        const gf = getHelper();
+        const response = await fetch(url, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-CSRFToken": gf.getCsrfToken(),
+                "X-Requested-With": "XMLHttpRequest",
+            },
+            body: new URLSearchParams({ value: String(value) }),
+        });
+
+        let data = null;
+        try {
+            data = await response.json();
+        } catch (_err) {
+            data = null;
+        }
+
+        if (!response.ok || !data || !data.success) {
+            throw new Error((data && data.error) || gf.t("orderUpdateFailed"));
+        }
+        return data;
+    }
+
+    async function postJson(url, payload) {
+        const gf = getHelper();
+        const response = await fetch(url, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": gf.getCsrfToken(),
+                "X-Requested-With": "XMLHttpRequest",
+            },
+            body: JSON.stringify(payload),
+        });
+
+        let data = null;
+        try {
+            data = await response.json();
+        } catch (_err) {
+            data = null;
+        }
+
+        if (!response.ok || !data || !data.success) {
+            throw new Error((data && data.error) || gf.t("orderUpdateFailed"));
+        }
+        return data;
+    }
+
+    function debounce(fn, delayMs) {
+        let timer = null;
+        return function (...args) {
+            if (timer !== null) {
+                clearTimeout(timer);
+            }
+            timer = setTimeout(() => {
+                timer = null;
+                fn.apply(this, args);
+            }, delayMs);
+        };
+    }
+
+    function renderEditableTrigger(displayHtml, field, extraClass = "") {
+        const gf = getHelper();
+        const editLabel = gf.escapeHtml(gf.t("orderEdit"));
+        return (
+            `<span class="gf-editable-cell gf-inline-trigger px-1 ${extraClass}"` +
+            ` data-field="${gf.escapeHtml(field)}" title="${editLabel}">` +
+            `${displayHtml}` +
+            `</span>`
+        );
+    }
+
+    function renderSelectHtml(
+        cssClass,
+        url,
+        currentValue,
+        options,
+        ariaLabel,
+        extraAttrs = "",
+    ) {
+        const gf = getHelper();
+        const curr = String(currentValue ?? "");
+        const hasCurr = options.some((opt) => String(opt.value) === curr);
+        let optsHtml = "";
+        if (!hasCurr && curr !== "") {
+            optsHtml += `<option value="${gf.escapeHtml(curr)}" selected>${gf.escapeHtml(curr)}</option>`;
+        }
+        options.forEach((opt) => {
+            const val = String(opt.value);
+            const sel = val === curr ? " selected" : "";
+            optsHtml += `<option value="${gf.escapeHtml(val)}"${sel}>${gf.escapeHtml(opt.label)}</option>`;
+        });
+        return (
+            `<select class="form-select form-select-sm gf-inline-select ${cssClass}"` +
+            ` data-url="${gf.escapeHtml(url)}"` +
+            ` data-current="${gf.escapeHtml(curr)}"` +
+            ` aria-label="${gf.escapeHtml(ariaLabel)}" ${extraAttrs}>` +
+            `${optsHtml}` +
+            `</select>`
+        );
+    }
+
+    function renderProfitCell(row, meta) {
+        const gf = getHelper();
+        const url = (row.urls && row.urls.profit_percent) || "";
+        const curr = row.profit_percent || "";
+
+        const options = [{ value: "", label: "—" }];
+        const seen = new Set([""]);
+        meta.profitPresets.forEach((preset) => {
+            const p = String(preset);
+            seen.add(p);
+            options.push({ value: p, label: `${p}%` });
+        });
+        if (curr !== "" && !seen.has(curr)) {
+            options.push({ value: curr, label: `${curr}%` });
+        }
+        options.push({ value: "__custom__", label: gf.t("orderCustom") });
+
+        return (
+            `<div class="gf-profit-cell" data-url="${gf.escapeHtml(url)}" data-current="${gf.escapeHtml(curr)}">` +
+            renderSelectHtml(
+                "gf-profit-select gf-edit-profit-select",
+                url,
+                curr,
+                options,
+                "Profit %",
+            ) +
+            `</div>`
+        );
+    }
+
+    function renderDepositCell(row) {
+        const gf = getHelper();
+        const url = (row.urls && row.urls.paid) || "";
+        const paidNum = parseFloat(row.paid || "0");
+        const reqNum = parseFloat(row.deposit || "0");
+        const isRejected = Number(row.status) === REJECTED_STATUS;
+        const isActive = Number(row.status) < DELIVERED_STATUS;
+
+        const displayText =
+            paidNum === 0
+                ? `<span class="text-muted">0.00</span>`
+                : gf.escapeHtml(gf.formatNumber(paidNum));
+
+        let reqHtml = "";
+        if (
+            isActive &&
+            !isRejected &&
+            !Number.isNaN(reqNum) &&
+            !Number.isNaN(paidNum) &&
+            reqNum > paidNum
+        ) {
+            reqHtml =
+                `<div class="small text-warning">` +
+                `(${gf.escapeHtml(gf.t("orderReq"))}: ${gf.escapeHtml(gf.formatNumber(reqNum))})` +
+                `</div>`;
+        }
+
+        return (
+            `<div class="gf-inline-cell" data-field="paid"` +
+            ` data-url="${gf.escapeHtml(url)}"` +
+            ` data-current="${gf.escapeHtml(row.paid || "0")}">` +
+            renderEditableTrigger(displayText, "paid", "gf-num fw-semibold") +
+            `${reqHtml}` +
+            `</div>`
+        );
+    }
+
+    function renderTotalCell(row) {
+        const gf = getHelper();
+        const discountNum = parseFloat(row.discount_amount || "0");
+        const discountLabel = row.discount_label || "";
+        const effectiveTotal = parseFloat(row.effective_total || "0");
+
+        let discountHtml = "";
+        if (!Number.isNaN(discountNum) && discountNum > 0) {
+            const labelPart = discountLabel
+                ? ` (${gf.escapeHtml(discountLabel)})`
+                : "";
+            discountHtml =
+                `<div class="small text-success">` +
+                `-${gf.escapeHtml(gf.formatNumber(discountNum))}${labelPart}` +
+                `</div>`;
+        }
+
+        return (
+            `<div class="gf-num fw-semibold gf-financial-val">` +
+            `${gf.escapeHtml(gf.formatNumber(effectiveTotal))}` +
+            `${discountHtml}` +
+            `</div>`
+        );
+    }
+
+    function renderRemainingCell(row) {
+        const gf = getHelper();
+        const rem = parseFloat(row.remaining || "0");
+        let colorClass = "";
+        if (Number(row.status) === REJECTED_STATUS) {
+            colorClass = "text-muted";
+        } else if (rem <= 0) {
+            colorClass = "text-success";
+        }
+        return `<span class="gf-num gf-financial-val ${colorClass}">${gf.escapeHtml(gf.formatNumber(rem))}</span>`;
+    }
+
+    function renderNotesCell(row) {
+        const gf = getHelper();
+        const url = (row.urls && row.urls.notes) || "";
+        const text = row.notes || "";
+        const displayHtml = text
+            ? gf.escapeHtml(text)
+            : `<span class="text-muted">—</span>`;
+        return (
+            `<div class="gf-inline-cell gf-notes-cell" data-field="notes"` +
+            ` data-url="${gf.escapeHtml(url)}"` +
+            ` data-current="${gf.escapeHtml(text)}">` +
+            renderEditableTrigger(displayHtml, "notes", "d-block") +
+            `</div>`
+        );
+    }
+
+    function buildColumns(meta, selectedIds) {
+        const gf = getHelper();
+
+        return [
+            {
+                data: null,
+                orderable: false,
+                searchable: false,
+                className: "text-center gf-sticky-col gf-sticky-col-0",
+                render: (_data, type, row) => {
+                    if (type !== "display") {
+                        return "";
+                    }
+                    const checked = selectedIds.has(Number(row.id))
+                        ? " checked"
+                        : "";
+                    return (
+                        `<input type="checkbox" class="form-check-input gf-row-select"` +
+                        ` value="${gf.escapeHtml(row.id)}"${checked}` +
+                        ` aria-label="Select order ${gf.escapeHtml(row.id)}" />`
+                    );
+                },
+            },
+            {
+                data: "id",
+                className: "text-end gf-num gf-sticky-col gf-sticky-col-1",
+                render: (_data, _type, row) => gf.escapeHtml(row.id),
+            },
+            {
+                data: "created_at",
+                className: "gf-num",
+                render: (_data, type, row) => {
+                    if (type !== "display") {
+                        return row.created_at || "";
+                    }
+                    const url = (row.urls && row.urls.created_at) || "";
+                    const formatted = row.created_at
+                        ? gf.escapeHtml(formatIsoDate(row.created_at))
+                        : `<span class="text-muted">—</span>`;
+                    return (
+                        `<div class="gf-inline-cell" data-field="created_at"` +
+                        ` data-url="${gf.escapeHtml(url)}"` +
+                        ` data-current="${gf.escapeHtml(row.created_at || "")}">` +
+                        renderEditableTrigger(formatted, "created_at") +
+                        `</div>`
+                    );
+                },
+            },
+            {
+                data: "character_name",
+                className: "gf-sticky-col gf-sticky-col-2 fw-medium",
+                render: (_data, type, row) =>
+                    type === "display"
+                        ? gf.escapeHtml(row.character_name)
+                        : row.character_name,
+            },
+            {
+                data: "eve_type_name",
+                render: (_data, type, row) =>
+                    type === "display"
+                        ? gf.renderEveTypeHtml(
+                              row.icon_url,
+                              row.pip_url,
+                              row.eve_type_name,
+                              20,
+                          )
+                        : row.eve_type_name,
+            },
+            {
+                data: "group_name",
+                render: (_data, type, row) =>
+                    type === "display"
+                        ? `<span class="badge text-bg-secondary fw-normal">${gf.escapeHtml(row.group_name || "—")}</span>`
+                        : row.group_name || "",
+            },
+            {
+                data: "quantity",
+                className: "text-end gf-num",
+                render: (_data, type, row) => {
+                    if (type !== "display") {
+                        return row.quantity;
+                    }
+                    const url = (row.urls && row.urls.quantity) || "";
+                    return (
+                        `<div class="gf-inline-cell" data-field="quantity"` +
+                        ` data-url="${gf.escapeHtml(url)}"` +
+                        ` data-current="${gf.escapeHtml(row.quantity)}">` +
+                        renderEditableTrigger(
+                            gf.escapeHtml(row.quantity),
+                            "quantity",
+                        ) +
+                        `</div>`
+                    );
+                },
+            },
+            {
+                data: "price",
+                className: "text-end gf-num",
+                render: (_data, type, row) => {
+                    if (type !== "display") {
+                        return row.price;
+                    }
+                    const url = (row.urls && row.urls.price) || "";
+                    return (
+                        `<div class="gf-inline-cell" data-field="price"` +
+                        ` data-url="${gf.escapeHtml(url)}"` +
+                        ` data-current="${gf.escapeHtml(row.price)}">` +
+                        renderEditableTrigger(
+                            gf.escapeHtml(gf.formatNumber(row.price)),
+                            "price",
+                            "gf-financial-val",
+                        ) +
+                        `</div>`
+                    );
+                },
+            },
+            {
+                data: "subtotal",
+                className: "text-end gf-num gf-financial-val",
+                render: (_data, type, row) =>
+                    type === "display"
+                        ? gf.escapeHtml(gf.formatNumber(row.subtotal))
+                        : row.subtotal,
+            },
+            {
+                data: "effective_total",
+                className: "text-end",
+                render: (_data, type, row) =>
+                    type === "display"
+                        ? renderTotalCell(row)
+                        : row.effective_total,
+            },
+            {
+                data: "paid",
+                className: "text-end",
+                render: (_data, type, row) =>
+                    type === "display" ? renderDepositCell(row) : row.paid,
+            },
+            {
+                data: "deposit_taken_from_master",
+                className: "text-center",
+                render: (_data, type, row) => {
+                    if (type !== "display") {
+                        return row.deposit_taken_from_master ? "Yes" : "No";
+                    }
+                    const url = (row.urls && row.urls.deposit_taken) || "";
+                    const checked = row.deposit_taken_from_master
+                        ? " checked"
+                        : "";
+                    return (
+                        `<input type="checkbox" class="form-check-input gf-edit-deposit-taken"` +
+                        ` data-url="${gf.escapeHtml(url)}"${checked}` +
+                        ` aria-label="Deposit taken from Master for order ${gf.escapeHtml(row.id)}" />`
+                    );
+                },
+            },
+            {
+                data: "remaining",
+                className: "text-end",
+                render: (_data, type, row) =>
+                    type === "display"
+                        ? renderRemainingCell(row)
+                        : row.remaining,
+            },
+            {
+                data: "status",
+                render: (_data, type, row) => {
+                    if (type !== "display") {
+                        return row.status_display;
+                    }
+                    const url = (row.urls && row.urls.status) || "";
+                    return renderSelectHtml(
+                        "gf-edit-status",
+                        url,
+                        row.status,
+                        meta.statuses,
+                        gf.t("orderFilterStatus"),
+                    );
+                },
+            },
+            {
+                data: "estimated_delivery_date",
+                render: (_data, type, row) => {
+                    if (type !== "display") {
+                        return row.estimated_delivery_date || "";
+                    }
+                    const url = (row.urls && row.urls.estimated_date) || "";
+                    const val = row.estimated_delivery_date || "";
+                    const display = val
+                        ? gf.escapeHtml(val)
+                        : `<span class="text-muted">—</span>`;
+                    return (
+                        `<div class="gf-inline-cell" data-field="estimated_date"` +
+                        ` data-url="${gf.escapeHtml(url)}"` +
+                        ` data-current="${gf.escapeHtml(val)}">` +
+                        renderEditableTrigger(display, "estimated_date") +
+                        `</div>`
+                    );
+                },
+            },
+            {
+                data: "delivered_at",
+                className: "gf-num",
+                render: (_data, type, row) => {
+                    if (type !== "display") {
+                        return row.delivered_at || "";
+                    }
+                    const url = (row.urls && row.urls.delivered_at) || "";
+                    const val = row.delivered_at || "";
+                    const display = val
+                        ? gf.escapeHtml(formatIsoDate(val))
+                        : `<span class="text-muted">—</span>`;
+                    return (
+                        `<div class="gf-inline-cell" data-field="delivered_at"` +
+                        ` data-url="${gf.escapeHtml(url)}"` +
+                        ` data-current="${gf.escapeHtml(val)}">` +
+                        renderEditableTrigger(display, "delivered_at") +
+                        `</div>`
+                    );
+                },
+            },
+            {
+                data: "time_to_complete",
+                orderable: false,
+                className: "text-end gf-num",
+                render: (_data, type, row) => {
+                    const days = row.time_to_complete;
+                    if (days === null || days === undefined) {
+                        return type === "display"
+                            ? `<span class="text-muted">—</span>`
+                            : "";
+                    }
+                    return `${gf.escapeHtml(days)} ${gf.escapeHtml(gf.t("orderDays"))}`;
+                },
+            },
+            {
+                data: "profit_percent",
+                className: "text-end",
+                render: (_data, type, row) =>
+                    type === "display"
+                        ? renderProfitCell(row, meta)
+                        : row.profit_percent || "",
+            },
+            {
+                data: "profit_amount",
+                className: "text-end gf-num gf-financial-val text-success",
+                render: (_data, type, row) =>
+                    type === "display"
+                        ? gf.escapeHtml(gf.formatNumber(row.profit_amount))
+                        : row.profit_amount,
+            },
+            {
+                data: "delivery_system_name",
+                render: (_data, type, row) => {
+                    if (type !== "display") {
+                        return row.delivery_system_name;
+                    }
+                    const url = (row.urls && row.urls.system) || "";
+                    const sysOpts = meta.deliverySystems.map((ds) => ({
+                        value: ds.id,
+                        label: ds.name,
+                    }));
+                    const hasCurr = sysOpts.some(
+                        (opt) =>
+                            String(opt.value) ===
+                            String(row.delivery_system_id),
+                    );
+                    if (!hasCurr && row.delivery_system_id) {
+                        sysOpts.unshift({
+                            value: row.delivery_system_id,
+                            label: row.delivery_system_name,
+                        });
+                    }
+                    return renderSelectHtml(
+                        "gf-edit-system",
+                        url,
+                        row.delivery_system_id,
+                        sysOpts,
+                        "Delivery System",
+                    );
+                },
+            },
+            {
+                data: "notes",
+                orderable: false,
+                render: (_data, type, row) =>
+                    type === "display" ? renderNotesCell(row) : row.notes || "",
+            },
+        ];
+    }
+
+    function updateSummaryBar(summary) {
+        const gf = getHelper();
+        if (!summary) {
+            return;
+        }
+        const ordersEl = document.getElementById("gf-kpi-orders");
+        const totalEl = document.getElementById("gf-kpi-total");
+        const paidEl = document.getElementById("gf-kpi-paid");
+        const remainingEl = document.getElementById("gf-kpi-remaining");
+        const profitEl = document.getElementById("gf-kpi-profit");
+
+        if (ordersEl) {
+            ordersEl.textContent = `${summary.order_count} / ${summary.total_units}`;
+        }
+        if (totalEl) {
+            totalEl.textContent = gf.formatISK(summary.total_value);
+        }
+        if (paidEl) {
+            paidEl.textContent = gf.formatISK(summary.total_paid);
+        }
+        if (remainingEl) {
+            remainingEl.textContent = gf.formatISK(summary.total_remaining);
+        }
+        if (profitEl) {
+            profitEl.textContent = gf.formatISK(summary.total_profit);
+        }
+    }
+
+    function loadColVisState() {
+        try {
+            const raw = localStorage.getItem(COLVIS_STORAGE_KEY);
+            return raw ? JSON.parse(raw) : {};
+        } catch (_err) {
+            return {};
+        }
+    }
+
+    function saveColVisState(state) {
+        try {
+            localStorage.setItem(COLVIS_STORAGE_KEY, JSON.stringify(state));
+        } catch (_err) {
+            // ignore storage errors
+        }
+    }
+
+    function setupColumnVisibilityMenu(dt) {
+        const menuEl = document.getElementById("gf-colvis-menu");
+        if (!menuEl) {
+            return;
+        }
+
+        const gf = getHelper();
+        const saved = loadColVisState();
+        const headers = Array.from(dt.columns().header()).map((th) =>
+            th.textContent.trim(),
+        );
+
+        let html = "";
+        headers.forEach((label, idx) => {
+            // Always keep checkbox (0), ID (1), Pilot (3), and Item (4) toggle-locked
+            if (idx === 0 || idx === 1 || idx === 3 || idx === 4) {
+                return;
+            }
+            const visible = saved[idx] !== false;
+            dt.column(idx).visible(visible, false);
+            html +=
+                `<div class="form-check form-check-sm mb-1">` +
+                `<input class="form-check-input gf-colvis-toggle" type="checkbox"` +
+                ` id="gf-colvis-${idx}" data-col-idx="${idx}"${visible ? " checked" : ""} />` +
+                `<label class="form-check-label small" for="gf-colvis-${idx}">` +
+                `${gf.escapeHtml(label)}` +
+                `</label>` +
+                `</div>`;
+        });
+        html +=
+            `<hr class="my-1" />` +
+            `<button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="gf-colvis-reset">Reset columns</button>`;
+        menuEl.innerHTML = html;
+        dt.columns.adjust();
+
+        menuEl.addEventListener("change", (event) => {
+            const input = event.target;
+            if (
+                !(input instanceof HTMLInputElement) ||
+                !input.classList.contains("gf-colvis-toggle")
+            ) {
+                return;
+            }
+            const colIdx = Number(input.dataset.colIdx);
+            const state = loadColVisState();
+            state[colIdx] = input.checked;
+            saveColVisState(state);
+            dt.column(colIdx).visible(input.checked);
+            dt.columns.adjust();
+        });
+
+        const resetBtn = menuEl.querySelector("#gf-colvis-reset");
+        if (resetBtn) {
+            resetBtn.addEventListener("click", () => {
+                saveColVisState({});
+                menuEl
+                    .querySelectorAll(".gf-colvis-toggle")
+                    .forEach((checkbox) => {
+                        checkbox.checked = true;
+                        dt.column(Number(checkbox.dataset.colIdx)).visible(
+                            true,
+                            false,
+                        );
+                    });
+                dt.columns.adjust().draw(false);
+            });
+        }
+    }
+
+    function openInlineEditor(cell, dt) {
+        const gf = getHelper();
+        if (cell.querySelector(".gf-editor-wrap")) {
+            const existing = cell.querySelector("input, textarea");
+            if (existing) {
+                existing.focus();
+            }
+            return;
+        }
+
+        const field = cell.dataset.field || "";
+        const current = cell.dataset.current || "";
+        const url = cell.dataset.url || "";
+        if (!url) {
+            return;
+        }
+
+        cell.dataset.originalHtml = cell.innerHTML;
+        const saveLabel = gf.escapeHtml(gf.t("orderSave"));
+        const cancelLabel = gf.escapeHtml(gf.t("orderCancel"));
+
+        let editorHtml = "";
+        if (field === "notes") {
+            editorHtml =
+                `<div class="gf-editor-wrap gf-notes-editor">` +
+                `<textarea class="form-control form-control-sm gf-editor-input mb-1" rows="2" maxlength="4096">${gf.escapeHtml(current)}</textarea>` +
+                `<div class="d-flex gap-1 justify-content-end">` +
+                `<button type="button" class="btn btn-success btn-sm gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
+                `<button type="button" class="btn btn-outline-secondary btn-sm gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+                `</div>` +
+                `</div>`;
+        } else if (field === "created_at" || field === "delivered_at") {
+            const clearBtn =
+                field === "delivered_at"
+                    ? `<button type="button" class="btn btn-outline-danger gf-editor-clear" title="Clear"><i class="fa-solid fa-eraser"></i></button>`
+                    : "";
+            editorHtml =
+                `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input">` +
+                `<input type="date" class="form-control gf-editor-input" value="${gf.escapeHtml(current)}" />` +
+                `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
+                `${clearBtn}` +
+                `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+                `</div>`;
+        } else if (field === "quantity") {
+            editorHtml =
+                `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input-sm justify-content-end">` +
+                `<input type="number" min="1" step="1" class="form-control gf-editor-input" value="${gf.escapeHtml(current)}" />` +
+                `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
+                `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+                `</div>`;
+        } else if (field === "price" || field === "paid") {
+            editorHtml =
+                `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input justify-content-end">` +
+                `<input type="number" min="0" step="0.01" class="form-control gf-editor-input" value="${gf.escapeHtml(current)}" />` +
+                `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
+                `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+                `</div>`;
+        } else {
+            const placeholder =
+                field === "estimated_date"
+                    ? gf.escapeHtml(gf.t("orderEstimatedDatePlaceholder"))
+                    : "";
+            editorHtml =
+                `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input">` +
+                `<input type="text" maxlength="50" class="form-control gf-editor-input" placeholder="${placeholder}" value="${gf.escapeHtml(current)}" />` +
+                `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
+                `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+                `</div>`;
+        }
+
+        cell.innerHTML = editorHtml;
+        const input = cell.querySelector(".gf-editor-input");
+        if (input) {
+            input.focus();
+            if (typeof input.select === "function" && input.type !== "date") {
+                input.select();
+            }
+        }
+        dt.columns.adjust();
+    }
+
+    function cancelInlineEditor(cell) {
+        if (cell.dataset.originalHtml !== undefined) {
+            cell.innerHTML = cell.dataset.originalHtml;
+            delete cell.dataset.originalHtml;
+        }
+    }
+
+    async function saveInlineEditor(cell, dt, forcedValue = null) {
+        const gf = getHelper();
+        const field = cell.dataset.field || "";
+        const url = cell.dataset.url || "";
+        const input = cell.querySelector(".gf-editor-input");
+        if (!url || (!input && forcedValue === null)) {
+            return;
+        }
+
+        const raw = forcedValue !== null ? forcedValue : input.value.trim();
+
+        if (field === "quantity") {
+            const n = Number(raw);
+            if (!Number.isInteger(n) || n < 1) {
+                gf.showToast(gf.t("orderQuantityInvalid"), "danger");
+                if (input) input.focus();
+                return;
+            }
+        } else if (field === "price" || field === "paid") {
+            const n = Number(raw);
+            if (raw === "" || Number.isNaN(n) || !Number.isFinite(n) || n < 0) {
+                gf.showToast(gf.t("orderNumberInvalid"), "danger");
+                if (input) input.focus();
+                return;
+            }
+        } else if (field === "profit_percent" && raw !== "") {
+            const n = Number(raw);
+            if (Number.isNaN(n) || !Number.isFinite(n) || n < 0 || n > 999.99) {
+                gf.showToast(gf.t("orderProfitInvalid"), "danger");
+                if (input) input.focus();
+                return;
+            }
+        }
+
+        const controls = cell.querySelectorAll("input, textarea, button");
+        controls.forEach((el) => {
+            el.disabled = true;
+        });
+        cell.classList.add("gf-saving");
+
+        const toastMap = {
+            quantity: "orderQuantityUpdated",
+            price: "orderPriceUpdated",
+            paid: "orderPaidUpdated",
+            created_at: "orderDateUpdated",
+            delivered_at: "orderDeliveredAtUpdated",
+            estimated_date: "orderEstimatedDateUpdated",
+            profit_percent: "orderProfitUpdated",
+            notes: "orderNotesUpdated",
+        };
+
+        try {
+            await postFormUpdate(url, raw);
+            gf.showToast(
+                gf.t(toastMap[field] || "orderStatusUpdated"),
+                "success",
+            );
+            dt.ajax.reload(null, false);
+        } catch (err) {
+            controls.forEach((el) => {
+                el.disabled = false;
+            });
+            cell.classList.remove("gf-saving");
+            gf.showToast(err.message || gf.t("orderUpdateFailed"), "danger");
+            if (input) input.focus();
+        }
+    }
+
+    function openCustomProfitEditor(profitCell, dt) {
+        const gf = getHelper();
+        const url = profitCell.dataset.url || "";
+        const current = profitCell.dataset.current || "";
+        const saveLabel = gf.escapeHtml(gf.t("orderSave"));
+        const cancelLabel = gf.escapeHtml(gf.t("orderCancel"));
+
+        profitCell.dataset.field = "profit_percent";
+        profitCell.dataset.originalHtml = profitCell.innerHTML;
+        profitCell.innerHTML =
+            `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input-sm justify-content-end">` +
+            `<input type="number" min="0" max="999.99" step="0.01" class="form-control gf-editor-input" value="${gf.escapeHtml(current)}" />` +
+            `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
+            `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+            `</div>`;
+        profitCell.dataset.url = url;
+        const input = profitCell.querySelector(".gf-editor-input");
+        if (input) {
+            input.focus();
+            input.select();
+        }
+        dt.columns.adjust();
+    }
+
+    function initCreateOrderModal(meta, dt) {
+        const gf = getHelper();
+        const modalEl = document.getElementById("gf-create-order-modal");
+        const formEl = document.getElementById("gf-create-order-form");
+        if (!modalEl || !formEl) {
+            return;
+        }
+
+        const errorEl = document.getElementById("gf-create-error");
+        const onBehalfEl = document.getElementById("gf-create-on-behalf");
+        const pilotGroupEl = document.getElementById("gf-create-pilot-group");
+        const pilotSearchEl = document.getElementById("gf-create-pilot-search");
+        const userIdEl = document.getElementById("gf-create-user-id");
+        const pilotResultsEl = document.getElementById(
+            "gf-create-pilot-results",
+        );
+
+        const itemSearchEl = document.getElementById("gf-create-item-search");
+        const eveTypeIdEl = document.getElementById("gf-create-eve-type-id");
+        const itemResultsEl = document.getElementById("gf-create-item-results");
+
+        const qtyEl = document.getElementById("gf-create-quantity");
+        const priceEl = document.getElementById("gf-create-price");
+        const paidEl = document.getElementById("gf-create-paid");
+        const systemEl = document.getElementById("gf-create-system");
+        const statusEl = document.getElementById("gf-create-status");
+        const profitEl = document.getElementById("gf-create-profit");
+        const orderDateEl = document.getElementById("gf-create-order-date");
+        const etaEl = document.getElementById("gf-create-eta");
+        const deliveredAtEl = document.getElementById("gf-create-delivered-at");
+        const depositTakenEl = document.getElementById(
+            "gf-create-deposit-taken",
+        );
+        const notesEl = document.getElementById("gf-create-notes");
+        const submitBtn = document.getElementById("gf-create-submit");
+
+        const previewTotalEl = document.getElementById(
+            "gf-create-preview-total",
+        );
+        const previewRemainingEl = document.getElementById(
+            "gf-create-preview-remaining",
+        );
+        const previewProfitEl = document.getElementById(
+            "gf-create-preview-profit",
+        );
+
+        function showError(msg) {
+            if (!errorEl) return;
+            if (!msg) {
+                errorEl.classList.add("d-none");
+                errorEl.textContent = "";
+            } else {
+                errorEl.classList.remove("d-none");
+                errorEl.textContent = msg;
+            }
+        }
+
+        function updatePreview() {
+            const qty = Math.max(0, parseInt(qtyEl.value || "0", 10) || 0);
+            const price = Math.max(0, parseFloat(priceEl.value || "0") || 0);
+            const paid = Math.max(0, parseFloat(paidEl.value || "0") || 0);
+            const pct = parseFloat(profitEl.value || "");
+            const status = Number(statusEl.value || 0);
+
+            const total = status === REJECTED_STATUS ? 0 : qty * price;
+            const remaining = status === REJECTED_STATUS ? 0 : total - paid;
+            const profit =
+                status === REJECTED_STATUS || Number.isNaN(pct)
+                    ? 0
+                    : (total * pct) / 100;
+
+            if (previewTotalEl)
+                previewTotalEl.textContent = gf.formatISK(total);
+            if (previewRemainingEl)
+                previewRemainingEl.textContent = gf.formatISK(remaining);
+            if (previewProfitEl)
+                previewProfitEl.textContent = gf.formatISK(profit);
+        }
+
+        [qtyEl, priceEl, paidEl, profitEl, statusEl].forEach((el) => {
+            if (el) el.addEventListener("input", updatePreview);
+            if (el) el.addEventListener("change", updatePreview);
+        });
+
+        if (onBehalfEl && pilotGroupEl) {
+            onBehalfEl.addEventListener("change", () => {
+                const checked = onBehalfEl.checked;
+                pilotSearchEl.disabled = checked;
+                if (checked) {
+                    pilotResultsEl.classList.add("d-none");
+                }
+            });
+        }
+
+        const lookupPilots = debounce(async () => {
+            const q = pilotSearchEl.value.trim();
+            userIdEl.value = "";
+            if (q.length < 2 || !meta.urls.lookupUsers) {
+                pilotResultsEl.classList.add("d-none");
+                return;
+            }
+            try {
+                const resp = await fetch(
+                    `${meta.urls.lookupUsers}?q=${encodeURIComponent(q)}`,
+                    { credentials: "same-origin" },
+                );
+                const data = await resp.json();
+                const results = data.results || [];
+                if (!results.length) {
+                    pilotResultsEl.innerHTML = `<div class="list-group-item small text-muted">${gf.escapeHtml(gf.t("orderNoMatches"))}</div>`;
+                } else {
+                    pilotResultsEl.innerHTML = results
+                        .map(
+                            (u) =>
+                                `<button type="button" class="list-group-item list-group-item-action py-1 px-2 small gf-pilot-option"` +
+                                ` data-id="${gf.escapeHtml(u.id)}" data-name="${gf.escapeHtml(u.character_name)}">` +
+                                `<strong>${gf.escapeHtml(u.character_name)}</strong>` +
+                                (u.username !== u.character_name
+                                    ? ` <span class="text-muted">(${gf.escapeHtml(u.username)})</span>`
+                                    : "") +
+                                `</button>`,
+                        )
+                        .join("");
+                }
+                pilotResultsEl.classList.remove("d-none");
+            } catch (_err) {
+                pilotResultsEl.classList.add("d-none");
+            }
+        }, 200);
+
+        const lookupItems = debounce(async () => {
+            const q = itemSearchEl.value.trim();
+            eveTypeIdEl.value = "";
+            if (q.length < 2 || !meta.urls.lookupItems) {
+                itemResultsEl.classList.add("d-none");
+                return;
+            }
+            try {
+                const resp = await fetch(
+                    `${meta.urls.lookupItems}?q=${encodeURIComponent(q)}`,
+                    { credentials: "same-origin" },
+                );
+                const data = await resp.json();
+                const results = data.results || [];
+                if (!results.length) {
+                    itemResultsEl.innerHTML = `<div class="list-group-item small text-muted">${gf.escapeHtml(gf.t("orderNoMatches"))}</div>`;
+                } else {
+                    itemResultsEl.innerHTML = results
+                        .map(
+                            (item) =>
+                                `<button type="button" class="list-group-item list-group-item-action py-1 px-2 small d-flex justify-content-between align-items-center gf-item-option"` +
+                                ` data-id="${gf.escapeHtml(item.id)}"` +
+                                ` data-name="${gf.escapeHtml(item.name)}"` +
+                                ` data-price="${gf.escapeHtml(item.default_price)}">` +
+                                `<span><strong>${gf.escapeHtml(item.name)}</strong>` +
+                                (item.group_name
+                                    ? ` <span class="text-muted">· ${gf.escapeHtml(item.group_name)}</span>`
+                                    : "") +
+                                `</span>` +
+                                (item.in_store
+                                    ? `<span class="badge text-bg-info">${gf.escapeHtml(gf.t("orderInStore"))}</span>`
+                                    : "") +
+                                `</button>`,
+                        )
+                        .join("");
+                }
+                itemResultsEl.classList.remove("d-none");
+            } catch (_err) {
+                itemResultsEl.classList.add("d-none");
+            }
+        }, 200);
+
+        pilotSearchEl.addEventListener("input", lookupPilots);
+        itemSearchEl.addEventListener("input", lookupItems);
+
+        pilotResultsEl.addEventListener("click", (event) => {
+            const btn = event.target.closest(".gf-pilot-option");
+            if (!btn) return;
+            userIdEl.value = btn.dataset.id || "";
+            pilotSearchEl.value = btn.dataset.name || "";
+            pilotResultsEl.classList.add("d-none");
+        });
+
+        itemResultsEl.addEventListener("click", (event) => {
+            const btn = event.target.closest(".gf-item-option");
+            if (!btn) return;
+            eveTypeIdEl.value = btn.dataset.id || "";
+            itemSearchEl.value = btn.dataset.name || "";
+            if (btn.dataset.price) {
+                priceEl.value = btn.dataset.price;
+                updatePreview();
+            }
+            itemResultsEl.classList.add("d-none");
+        });
+
+        modalEl.addEventListener("show.bs.modal", () => {
+            showError("");
+            if (orderDateEl && !orderDateEl.value) {
+                orderDateEl.value = new Date().toISOString().slice(0, 10);
+            }
+            updatePreview();
+        });
+
+        formEl.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            showError("");
+
+            const onBehalf = Boolean(onBehalfEl && onBehalfEl.checked);
+            if (!onBehalf && !userIdEl.value) {
+                showError(gf.t("orderPilotRequired"));
+                pilotSearchEl.focus();
+                return;
+            }
+            if (!eveTypeIdEl.value) {
+                showError(gf.t("orderItemRequired"));
+                itemSearchEl.focus();
+                return;
+            }
+
+            const payload = {
+                on_behalf: onBehalf,
+                user_id: onBehalf ? null : Number(userIdEl.value),
+                eve_type_id: Number(eveTypeIdEl.value),
+                quantity: Number(qtyEl.value || 1),
+                price: priceEl.value,
+                paid: paidEl.value || "0",
+                deliverysystem_id: Number(systemEl.value),
+                status: Number(statusEl.value),
+                profit_percent: profitEl.value,
+                created_at: orderDateEl.value,
+                estimated_delivery_date: etaEl.value,
+                delivered_at: deliveredAtEl.value,
+                deposit_taken_from_master: Boolean(depositTakenEl.checked),
+                notes: notesEl.value,
+            };
+
+            submitBtn.disabled = true;
+            try {
+                await postJson(meta.urls.create, payload);
+                gf.showToast(gf.t("orderCreated"), "success");
+                formEl.reset();
+                userIdEl.value = "";
+                eveTypeIdEl.value = "";
+                if (pilotSearchEl) pilotSearchEl.disabled = false;
+                if (profitEl) profitEl.value = meta.defaultProfitPercent;
+                if (
+                    window.bootstrap &&
+                    window.bootstrap.Modal &&
+                    typeof window.bootstrap.Modal.getOrCreateInstance ===
+                        "function"
+                ) {
+                    window.bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                }
+                dt.ajax.reload(null, false);
+            } catch (err) {
+                showError(err.message || gf.t("orderUpdateFailed"));
+            } finally {
+                submitBtn.disabled = false;
+            }
+        });
+    }
+
+    function initManageOrders() {
+        const gf = getHelper();
+        const tableEl = document.getElementById("table-manage-orders");
+        if (!gf || !tableEl) {
+            return;
+        }
+
+        const meta = readMeta();
+        const ajaxUrl = tableEl.dataset.ajaxUrl;
+        if (!ajaxUrl) {
+            return;
+        }
+
+        let currentBucket = "active";
+        try {
+            const savedBucket = localStorage.getItem(BUCKET_STORAGE_KEY);
+            if (
+                savedBucket === "active" ||
+                savedBucket === "completed" ||
+                savedBucket === "all"
+            ) {
+                currentBucket = savedBucket;
+            }
+        } catch (_err) {
+            // ignore storage errors
+        }
+
+        const selectedIds = new Set();
+
+        const bucketTabsEl = document.getElementById("gf-bucket-tabs");
+        const statusFilterEl = document.getElementById("gf-filter-status");
+        const groupFilterEl = document.getElementById("gf-filter-group");
+        const depositMasterFilterEl = document.getElementById(
+            "gf-filter-deposit-master",
+        );
+        const profitFilterEl = document.getElementById("gf-filter-profit");
+        const orderFromEl = document.getElementById("gf-filter-order-from");
+        const orderToEl = document.getElementById("gf-filter-order-to");
+        const deliveryFromEl = document.getElementById(
+            "gf-filter-delivery-from",
+        );
+        const deliveryToEl = document.getElementById("gf-filter-delivery-to");
+        const resetFiltersBtn = document.getElementById("gf-filter-reset");
+        const bulkBarEl = document.getElementById("gf-bulk-bar");
+        const bulkCountEl = document.getElementById("gf-bulk-count");
+        const bulkClearBtn = document.getElementById("gf-bulk-clear");
+
+        function syncBucketUi() {
+            if (bucketTabsEl) {
+                bucketTabsEl
+                    .querySelectorAll("button[data-gf-bucket]")
+                    .forEach((btn) => {
+                        const isActive = btn.dataset.gfBucket === currentBucket;
+                        btn.classList.toggle("active", isActive);
+                        btn.classList.toggle("btn-primary", isActive);
+                        btn.classList.toggle("btn-outline-primary", !isActive);
+                    });
+            }
+
+            if (statusFilterEl) {
+                const prevVal = statusFilterEl.value;
+                const filteredStatuses = meta.statuses.filter((st) => {
+                    if (currentBucket === "active") {
+                        return Number(st.value) < DELIVERED_STATUS;
+                    }
+                    if (currentBucket === "completed") {
+                        return Number(st.value) >= DELIVERED_STATUS;
+                    }
+                    return true;
+                });
+                let opts = `<option value="">${gf.escapeHtml(gf.t("orderAllStatuses"))}</option>`;
+                filteredStatuses.forEach((st) => {
+                    opts += `<option value="${gf.escapeHtml(st.value)}">${gf.escapeHtml(st.label)}</option>`;
+                });
+                statusFilterEl.innerHTML = opts;
+                if (
+                    filteredStatuses.some(
+                        (st) => String(st.value) === String(prevVal),
+                    )
+                ) {
+                    statusFilterEl.value = prevVal;
+                } else {
+                    statusFilterEl.value = "";
+                }
+            }
+        }
+
+        function syncBulkBar() {
+            if (!bulkBarEl || !bulkCountEl) {
+                return;
+            }
+            const count = selectedIds.size;
+            bulkCountEl.textContent = String(count);
+            if (count > 0) {
+                bulkBarEl.classList.remove("d-none");
+                bulkBarEl.classList.add("d-flex");
+            } else {
+                bulkBarEl.classList.add("d-none");
+                bulkBarEl.classList.remove("d-flex");
+            }
+        }
+
+        function syncSelectAllCheckbox() {
+            const container = tableEl.closest(".dt-container") || tableEl;
+            const selectAllInput = container.querySelector("#gf-select-all");
+            if (!selectAllInput) return;
+            const rowCheckboxes = Array.from(
+                tableEl.querySelectorAll("tbody .gf-row-select"),
+            );
+            if (!rowCheckboxes.length) {
+                selectAllInput.checked = false;
+                selectAllInput.indeterminate = false;
+                return;
+            }
+            const checkedCount = rowCheckboxes.filter(
+                (cb) => cb.checked,
+            ).length;
+            selectAllInput.checked = checkedCount === rowCheckboxes.length;
+            selectAllInput.indeterminate =
+                checkedCount > 0 && checkedCount < rowCheckboxes.length;
+        }
+
+        syncBucketUi();
+
+        const columns = buildColumns(meta, selectedIds);
+        const dt = new DataTable(
+            tableEl,
+            gf.getDataTablesDefaults({
+                responsive: false,
+                scrollX: true,
+                autoWidth: false,
+                serverSide: true,
+                processing: true,
+                order: [[1, "desc"]],
+                columns,
+                createdRow: (rowEl, data) => {
+                    if (Number(data.status) === REJECTED_STATUS) {
+                        rowEl.classList.add("gf-row-rejected");
+                    }
+                },
+                ajax: {
+                    url: ajaxUrl,
+                    data: (d) => {
+                        d.scope = "all";
+                        d.bucket = currentBucket;
+                        if (statusFilterEl && statusFilterEl.value) {
+                            d.status_filter = statusFilterEl.value;
+                        }
+                        if (groupFilterEl && groupFilterEl.value) {
+                            d.group_filter = groupFilterEl.value;
+                        }
+                        if (
+                            depositMasterFilterEl &&
+                            depositMasterFilterEl.value
+                        ) {
+                            d.deposit_master_filter =
+                                depositMasterFilterEl.value;
+                        }
+                        if (profitFilterEl && profitFilterEl.value) {
+                            d.profit_percent_filter = profitFilterEl.value;
+                        }
+                        if (orderFromEl && orderFromEl.value) {
+                            d.order_date_from = orderFromEl.value;
+                        }
+                        if (orderToEl && orderToEl.value) {
+                            d.order_date_to = orderToEl.value;
+                        }
+                        if (deliveryFromEl && deliveryFromEl.value) {
+                            d.delivery_date_from = deliveryFromEl.value;
+                        }
+                        if (deliveryToEl && deliveryToEl.value) {
+                            d.delivery_date_to = deliveryToEl.value;
+                        }
+                    },
+                },
+            }),
+        );
+
+        dt.on("xhr.dt", (_e, _settings, json) => {
+            if (json && json.summary) {
+                updateSummaryBar(json.summary);
+            }
+        });
+
+        dt.on("draw.dt", () => {
+            syncSelectAllCheckbox();
+        });
+
+        setupColumnVisibilityMenu(dt);
+
+        if (bucketTabsEl) {
+            bucketTabsEl.addEventListener("click", (event) => {
+                const btn = event.target.closest("button[data-gf-bucket]");
+                if (!btn) return;
+                const nextBucket = btn.dataset.gfBucket;
+                if (!nextBucket || nextBucket === currentBucket) return;
+                currentBucket = nextBucket;
+                try {
+                    localStorage.setItem(BUCKET_STORAGE_KEY, currentBucket);
+                } catch (_err) {
+                    // ignore
+                }
+                selectedIds.clear();
+                syncBulkBar();
+                syncBucketUi();
+                dt.ajax.reload();
+            });
+        }
+
+        [
+            statusFilterEl,
+            groupFilterEl,
+            depositMasterFilterEl,
+            profitFilterEl,
+            orderFromEl,
+            orderToEl,
+            deliveryFromEl,
+            deliveryToEl,
+        ].forEach((el) => {
+            if (el) {
+                el.addEventListener("change", () => {
+                    dt.ajax.reload();
+                });
+            }
+        });
+
+        if (resetFiltersBtn) {
+            resetFiltersBtn.addEventListener("click", () => {
+                [
+                    statusFilterEl,
+                    groupFilterEl,
+                    depositMasterFilterEl,
+                    profitFilterEl,
+                    orderFromEl,
+                    orderToEl,
+                    deliveryFromEl,
+                    deliveryToEl,
+                ].forEach((el) => {
+                    if (el) el.value = "";
+                });
+                dt.search("").draw();
+            });
+        }
+
+        const tableWrapper = tableEl.closest(".dt-container") || tableEl;
+
+        tableWrapper.addEventListener("change", async (event) => {
+            const target = event.target;
+
+            if (
+                target instanceof HTMLInputElement &&
+                target.id === "gf-select-all"
+            ) {
+                const checked = target.checked;
+                tableEl
+                    .querySelectorAll("tbody .gf-row-select")
+                    .forEach((cb) => {
+                        cb.checked = checked;
+                        const id = Number(cb.value);
+                        if (checked) {
+                            selectedIds.add(id);
+                        } else {
+                            selectedIds.delete(id);
+                        }
+                    });
+                syncBulkBar();
+                syncSelectAllCheckbox();
+                return;
+            }
+
+            if (
+                target instanceof HTMLInputElement &&
+                target.classList.contains("gf-row-select")
+            ) {
+                const id = Number(target.value);
+                if (target.checked) {
+                    selectedIds.add(id);
+                } else {
+                    selectedIds.delete(id);
+                }
+                syncBulkBar();
+                syncSelectAllCheckbox();
+                return;
+            }
+
+            if (
+                target instanceof HTMLInputElement &&
+                target.classList.contains("gf-edit-deposit-taken")
+            ) {
+                const url = target.dataset.url;
+                if (!url) return;
+                const nextVal = target.checked;
+                target.disabled = true;
+                try {
+                    await postFormUpdate(url, nextVal ? "true" : "false");
+                    gf.showToast(gf.t("orderDepositTakenUpdated"), "success");
+                    dt.ajax.reload(null, false);
+                } catch (err) {
+                    target.checked = !nextVal;
+                    target.disabled = false;
+                    gf.showToast(
+                        err.message || gf.t("orderUpdateFailed"),
+                        "danger",
+                    );
+                }
+                return;
+            }
+
+            if (!(target instanceof HTMLSelectElement)) {
+                return;
+            }
+
+            if (target.classList.contains("gf-edit-status")) {
+                const url = target.dataset.url;
+                const prev = target.dataset.current || "";
+                const next = target.value;
+                if (!url || !next || next === prev) return;
+                target.disabled = true;
+                target.classList.add("gf-saving");
+                try {
+                    await postFormUpdate(url, next);
+                    target.dataset.current = next;
+                    gf.showToast(gf.t("orderStatusUpdated"), "success");
+                    dt.ajax.reload(null, false);
+                } catch (err) {
+                    target.value = prev;
+                    target.disabled = false;
+                    target.classList.remove("gf-saving");
+                    gf.showToast(
+                        err.message || gf.t("orderUpdateFailed"),
+                        "danger",
+                    );
+                }
+                return;
+            }
+
+            if (target.classList.contains("gf-edit-system")) {
+                const url = target.dataset.url;
+                const prev = target.dataset.current || "";
+                const next = target.value;
+                if (!url || !next || next === prev) return;
+                target.disabled = true;
+                target.classList.add("gf-saving");
+                try {
+                    await postFormUpdate(url, next);
+                    target.dataset.current = next;
+                    gf.showToast(gf.t("orderSystemUpdated"), "success");
+                    dt.ajax.reload(null, false);
+                } catch (err) {
+                    target.value = prev;
+                    target.disabled = false;
+                    target.classList.remove("gf-saving");
+                    gf.showToast(
+                        err.message || gf.t("orderUpdateFailed"),
+                        "danger",
+                    );
+                }
+                return;
+            }
+
+            if (target.classList.contains("gf-edit-profit-select")) {
+                const profitCell = target.closest(".gf-profit-cell");
+                const url = target.dataset.url;
+                const prev = target.dataset.current || "";
+                const next = target.value;
+                if (next === "__custom__") {
+                    if (profitCell) {
+                        openCustomProfitEditor(profitCell, dt);
+                    }
+                    return;
+                }
+                if (!url || next === prev) return;
+                target.disabled = true;
+                target.classList.add("gf-saving");
+                try {
+                    await postFormUpdate(url, next);
+                    target.dataset.current = next;
+                    gf.showToast(gf.t("orderProfitUpdated"), "success");
+                    dt.ajax.reload(null, false);
+                } catch (err) {
+                    target.value = prev;
+                    target.disabled = false;
+                    target.classList.remove("gf-saving");
+                    gf.showToast(
+                        err.message || gf.t("orderUpdateFailed"),
+                        "danger",
+                    );
+                }
+            }
+        });
+
+        tableWrapper.addEventListener("click", (event) => {
+            const target = event.target;
+            if (!(target instanceof Element)) return;
+
+            const saveBtn = target.closest(".gf-editor-save");
+            if (saveBtn) {
+                const cell = saveBtn.closest(
+                    ".gf-inline-cell, .gf-profit-cell",
+                );
+                if (cell) saveInlineEditor(cell, dt);
+                return;
+            }
+
+            const clearBtn = target.closest(".gf-editor-clear");
+            if (clearBtn) {
+                const cell = clearBtn.closest(".gf-inline-cell");
+                if (cell) saveInlineEditor(cell, dt, "");
+                return;
+            }
+
+            const cancelBtn = target.closest(".gf-editor-cancel");
+            if (cancelBtn) {
+                const cell = cancelBtn.closest(
+                    ".gf-inline-cell, .gf-profit-cell",
+                );
+                if (cell) cancelInlineEditor(cell);
+                return;
+            }
+
+            const trigger = target.closest(".gf-inline-trigger");
+            if (trigger) {
+                const cell = trigger.closest(".gf-inline-cell");
+                if (cell) openInlineEditor(cell, dt);
+            }
+        });
+
+        tableWrapper.addEventListener("keydown", (event) => {
+            const target = event.target;
+            if (
+                !(
+                    target instanceof HTMLInputElement ||
+                    target instanceof HTMLTextAreaElement
+                ) ||
+                !target.classList.contains("gf-editor-input")
+            ) {
+                return;
+            }
+            const cell = target.closest(".gf-inline-cell, .gf-profit-cell");
+            if (!cell) return;
+
+            if (event.key === "Escape") {
+                event.preventDefault();
+                cancelInlineEditor(cell);
+                return;
+            }
+            if (target instanceof HTMLTextAreaElement) {
+                if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                    event.preventDefault();
+                    saveInlineEditor(cell, dt);
+                }
+            } else if (event.key === "Enter") {
+                event.preventDefault();
+                saveInlineEditor(cell, dt);
+            }
+        });
+
+        // Bulk actions
+        async function runBulkUpdate(field, value) {
+            if (!selectedIds.size || !meta.urls.bulkUpdate) {
+                return;
+            }
+            try {
+                const data = await postJson(meta.urls.bulkUpdate, {
+                    order_ids: Array.from(selectedIds),
+                    field,
+                    value,
+                });
+                gf.showToast(
+                    gf.t("orderBulkUpdated", { count: data.updated }),
+                    "success",
+                );
+                selectedIds.clear();
+                syncBulkBar();
+                dt.ajax.reload(null, false);
+            } catch (err) {
+                gf.showToast(
+                    err.message || gf.t("orderUpdateFailed"),
+                    "danger",
+                );
+            }
+        }
+
+        if (bulkClearBtn) {
+            bulkClearBtn.addEventListener("click", () => {
+                selectedIds.clear();
+                tableEl
+                    .querySelectorAll("tbody .gf-row-select")
+                    .forEach((cb) => {
+                        cb.checked = false;
+                    });
+                syncBulkBar();
+                syncSelectAllCheckbox();
+            });
+        }
+
+        if (bulkBarEl) {
+            bulkBarEl
+                .querySelectorAll("button[data-gf-bulk-deposit-taken]")
+                .forEach((btn) => {
+                    btn.addEventListener("click", () => {
+                        runBulkUpdate(
+                            "deposit_taken_from_master",
+                            btn.dataset.gfBulkDepositTaken === "true",
+                        );
+                    });
+                });
+
+            const bulkProfitApply = document.getElementById(
+                "gf-bulk-profit-apply",
+            );
+            const bulkProfitSelect = document.getElementById("gf-bulk-profit");
+            if (bulkProfitApply && bulkProfitSelect) {
+                bulkProfitApply.addEventListener("click", () => {
+                    const val = bulkProfitSelect.value;
+                    if (!val) return;
+                    runBulkUpdate(
+                        "profit_percent",
+                        val === "__clear__" ? "" : val,
+                    );
+                });
+            }
+
+            const bulkStatusApply = document.getElementById(
+                "gf-bulk-status-apply",
+            );
+            const bulkStatusSelect = document.getElementById("gf-bulk-status");
+            if (bulkStatusApply && bulkStatusSelect) {
+                bulkStatusApply.addEventListener("click", () => {
+                    const val = bulkStatusSelect.value;
+                    if (!val) return;
+                    runBulkUpdate("status", Number(val));
+                });
+            }
+
+            const bulkDeliveredApply = document.getElementById(
+                "gf-bulk-delivered-apply",
+            );
+            const bulkDeliveredInput = document.getElementById(
+                "gf-bulk-delivered-at",
+            );
+            if (bulkDeliveredApply && bulkDeliveredInput) {
+                bulkDeliveredApply.addEventListener("click", () => {
+                    runBulkUpdate("delivered_at", bulkDeliveredInput.value);
+                });
+            }
+        }
+
+        initCreateOrderModal(meta, dt);
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initManageOrders);
+    } else {
+        initManageOrders();
+    }
+})();

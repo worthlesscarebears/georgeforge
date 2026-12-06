@@ -122,3 +122,107 @@
     opacity: 0.6;
     pointer-events: none;
 }
+
+/* Spreadsheet-style Manage Orders grid */
+.gf-num {
+    font-variant-numeric: tabular-nums;
+}
+
+.gf-kpi-card {
+    border-color: var(--bs-border-color);
+}
+
+.gf-sheet-table {
+    font-size: 0.85rem;
+}
+
+.gf-sheet-table th,
+.gf-sheet-table td {
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+.gf-sheet-table .gf-notes-cell {
+    white-space: pre-wrap;
+    word-break: break-word;
+    min-width: 180px;
+    max-width: 280px;
+}
+
+.gf-sheet-table .gf-inline-select {
+    min-width: 120px;
+    max-width: 170px;
+    font-size: 0.8125rem;
+    padding-top: 0.15rem;
+    padding-bottom: 0.15rem;
+}
+
+.gf-sheet-table .gf-profit-select {
+    min-width: 82px;
+    max-width: 100px;
+}
+
+.gf-sheet-table .gf-inline-input {
+    min-width: 140px;
+    max-width: 220px;
+}
+
+.gf-sheet-table .gf-inline-input-sm {
+    min-width: 100px;
+    max-width: 140px;
+}
+
+.gf-sheet-table .gf-notes-editor {
+    min-width: 220px;
+    max-width: 300px;
+}
+
+.gf-sheet-table tr.gf-row-rejected td {
+    opacity: 0.65;
+}
+
+.gf-sheet-table tr.gf-row-rejected .gf-financial-val {
+    text-decoration: line-through;
+}
+
+.gf-colvis-menu {
+    min-width: 220px;
+    max-height: 360px;
+    overflow-y: auto;
+}
+
+.gf-autocomplete-list {
+    position: absolute;
+    left: 0.75rem;
+    right: 0.75rem;
+    z-index: 1060;
+    max-height: 220px;
+    overflow-y: auto;
+    box-shadow: 0 0.25rem 0.75rem rgba(0, 0, 0, 0.2);
+}
+
+.gf-sticky-col {
+    position: sticky;
+    z-index: 2;
+    background-color: var(--bs-table-bg, var(--bs-body-bg)) !important;
+}
+
+.gf-sheet-table thead .gf-sticky-col {
+    z-index: 4;
+}
+
+.gf-sticky-col-0 {
+    left: 0;
+    min-width: 34px;
+    max-width: 34px;
+}
+
+.gf-sticky-col-1 {
+    left: 34px;
+    min-width: 58px;
+}
+
+.gf-sticky-col-2 {
+    left: 92px;
+    box-shadow: 2px 0 4px -2px rgba(0, 0, 0, 0.15);
+}

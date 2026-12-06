@@ -49,6 +49,25 @@
     {% translate "Cancel" as gf_order_cancel %}
     {% translate "Edit" as gf_order_edit %}
     {% translate "e.g. 2026-05-01" as gf_order_estimated_date_placeholder %}
+    {% translate "Quantity updated successfully" as gf_order_quantity_updated %}
+    {% translate "Price updated successfully" as gf_order_price_updated %}
+    {% translate "Order date updated successfully" as gf_order_date_updated %}
+    {% translate "Delivery date updated successfully" as gf_order_delivered_at_updated %}
+    {% translate "Deposit status updated successfully" as gf_order_deposit_taken_updated %}
+    {% translate "Profit % updated successfully" as gf_order_profit_updated %}
+    {% translate "Notes updated successfully" as gf_order_notes_updated %}
+    {% translate "Updated %(count)s order(s)" as gf_order_bulk_updated %}
+    {% translate "Order created successfully" as gf_order_created %}
+    {% translate "Valid non-negative number is required" as gf_order_number_invalid %}
+    {% translate "Quantity must be at least 1" as gf_order_quantity_invalid %}
+    {% translate "Profit % must be between 0 and 999.99" as gf_order_profit_invalid %}
+    {% translate "Days" as gf_order_days %}
+    {% translate "Req" as gf_order_req %}
+    {% translate "Custom..." as gf_order_custom %}
+    {% translate "In store" as gf_order_in_store %}
+    {% translate "No matches found" as gf_order_no_matches %}
+    {% translate "Please select a pilot" as gf_order_pilot_required %}
+    {% translate "Please select an item" as gf_order_item_required %}
     <script>
         window.GEORGEFORGE_CONFIG = {
             languageCode: "{{ LANGUAGE_CODE|escapejs }}",
@@ -82,6 +101,25 @@
                 orderCancel: "{{ gf_order_cancel|escapejs }}",
                 orderEdit: "{{ gf_order_edit|escapejs }}",
                 orderEstimatedDatePlaceholder: "{{ gf_order_estimated_date_placeholder|escapejs }}",
+                orderQuantityUpdated: "{{ gf_order_quantity_updated|escapejs }}",
+                orderPriceUpdated: "{{ gf_order_price_updated|escapejs }}",
+                orderDateUpdated: "{{ gf_order_date_updated|escapejs }}",
+                orderDeliveredAtUpdated: "{{ gf_order_delivered_at_updated|escapejs }}",
+                orderDepositTakenUpdated: "{{ gf_order_deposit_taken_updated|escapejs }}",
+                orderProfitUpdated: "{{ gf_order_profit_updated|escapejs }}",
+                orderNotesUpdated: "{{ gf_order_notes_updated|escapejs }}",
+                orderBulkUpdated: "{{ gf_order_bulk_updated|escapejs }}",
+                orderCreated: "{{ gf_order_created|escapejs }}",
+                orderNumberInvalid: "{{ gf_order_number_invalid|escapejs }}",
+                orderQuantityInvalid: "{{ gf_order_quantity_invalid|escapejs }}",
+                orderProfitInvalid: "{{ gf_order_profit_invalid|escapejs }}",
+                orderDays: "{{ gf_order_days|escapejs }}",
+                orderReq: "{{ gf_order_req|escapejs }}",
+                orderCustom: "{{ gf_order_custom|escapejs }}",
+                orderInStore: "{{ gf_order_in_store|escapejs }}",
+                orderNoMatches: "{{ gf_order_no_matches|escapejs }}",
+                orderPilotRequired: "{{ gf_order_pilot_required|escapejs }}",
+                orderItemRequired: "{{ gf_order_item_required|escapejs }}",
             },
         };
     </script>
