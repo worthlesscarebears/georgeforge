@@ -1168,6 +1168,12 @@
         const selectedIds = new Set();
 
         const bucketTabsEl = document.getElementById("gf-bucket-tabs");
+        const searchInputEl = document.getElementById("gf-search-input");
+        const pageLengthEl = document.getElementById("gf-page-length");
+        const filtersBtnEl = document.getElementById("gf-filters-btn");
+        const filtersCountEl = document.getElementById("gf-filters-count");
+        const filtersDoneEl = document.getElementById("gf-filters-done");
+        const activeChipsEl = document.getElementById("gf-active-chips");
         const statusFilterEl = document.getElementById("gf-filter-status");
         const groupFilterEl = document.getElementById("gf-filter-group");
         const depositMasterFilterEl = document.getElementById(
@@ -1183,6 +1189,90 @@
         const bulkBarEl = document.getElementById("gf-bulk-bar");
         const bulkCountEl = document.getElementById("gf-bulk-count");
         const bulkClearBtn = document.getElementById("gf-bulk-clear");
+
+        function renderActiveFilterChips() {
+            const chips = [];
+            if (statusFilterEl && statusFilterEl.value) {
+                const label =
+                    statusFilterEl.options[statusFilterEl.selectedIndex]
+                        ?.text || statusFilterEl.value;
+                chips.push({ key: "status", text: `Status: ${label}` });
+            }
+            if (groupFilterEl && groupFilterEl.value) {
+                const label =
+                    groupFilterEl.options[groupFilterEl.selectedIndex]?.text ||
+                    groupFilterEl.value;
+                chips.push({ key: "group", text: `Group: ${label}` });
+            }
+            if (depositMasterFilterEl && depositMasterFilterEl.value) {
+                const label =
+                    depositMasterFilterEl.options[
+                        depositMasterFilterEl.selectedIndex
+                    ]?.text || depositMasterFilterEl.value;
+                chips.push({
+                    key: "deposit_master",
+                    text: `Master Wallet: ${label}`,
+                });
+            }
+            if (
+                (orderFromEl && orderFromEl.value) ||
+                (orderToEl && orderToEl.value)
+            ) {
+                const from = orderFromEl?.value || "…";
+                const to = orderToEl?.value || "…";
+                chips.push({
+                    key: "order_date",
+                    text: `Ordered: ${from} – ${to}`,
+                });
+            }
+            if (
+                (deliveryFromEl && deliveryFromEl.value) ||
+                (deliveryToEl && deliveryToEl.value)
+            ) {
+                const from = deliveryFromEl?.value || "…";
+                const to = deliveryToEl?.value || "…";
+                chips.push({
+                    key: "delivery_date",
+                    text: `Delivered: ${from} – ${to}`,
+                });
+            }
+
+            if (filtersCountEl) {
+                filtersCountEl.textContent = String(chips.length);
+                filtersCountEl.classList.toggle("d-none", chips.length === 0);
+            }
+            if (filtersBtnEl) {
+                filtersBtnEl.classList.toggle(
+                    "btn-outline-primary",
+                    chips.length > 0,
+                );
+                filtersBtnEl.classList.toggle(
+                    "btn-outline-secondary",
+                    chips.length === 0,
+                );
+            }
+
+            if (activeChipsEl) {
+                if (!chips.length) {
+                    activeChipsEl.innerHTML = "";
+                } else {
+                    let html = chips
+                        .map(
+                            (chip) =>
+                                `<span class="gf-filter-chip">` +
+                                `<span>${gf.escapeHtml(chip.text)}</span>` +
+                                `<button type="button" class="gf-filter-chip-close" data-gf-clear-filter="${gf.escapeHtml(chip.key)}" aria-label="Remove filter">&times;</button>` +
+                                `</span>`,
+                        )
+                        .join("");
+                    if (chips.length > 1) {
+                        html += `<button type="button" class="btn btn-link btn-sm p-0 ms-1 text-decoration-none" data-gf-clear-filter="all">Clear all</button>`;
+                    }
+                    activeChipsEl.innerHTML = html;
+                }
+            }
+            requestAnimationFrame(sizeTableToViewport);
+        }
 
         function syncBucketUi() {
             if (bucketTabsEl) {
@@ -1315,6 +1405,12 @@
                 serverSide: true,
                 processing: true,
                 order: [[1, "desc"]],
+                layout: {
+                    topStart: null,
+                    topEnd: null,
+                    bottomStart: "info",
+                    bottomEnd: "paging",
+                },
                 columns,
                 createdRow: (rowEl, data) => {
                     if (Number(data.status) === REJECTED_STATUS) {
@@ -1368,6 +1464,30 @@
         });
 
         setupColumnVisibilityMenu(dt);
+        if (searchInputEl) {
+            searchInputEl.value = dt.search() || "";
+            const runSearch = debounce(() => {
+                dt.search(searchInputEl.value.trim()).draw();
+            }, 250);
+            searchInputEl.addEventListener("input", runSearch);
+            searchInputEl.addEventListener("search", () => {
+                dt.search(searchInputEl.value.trim()).draw();
+            });
+        }
+        if (pageLengthEl) {
+            const currentLen = String(dt.page.len());
+            if (
+                Array.from(pageLengthEl.options).some(
+                    (o) => o.value === currentLen,
+                )
+            ) {
+                pageLengthEl.value = currentLen;
+            }
+            pageLengthEl.addEventListener("change", () => {
+                dt.page.len(Number(pageLengthEl.value)).draw();
+            });
+        }
+        renderActiveFilterChips();
         requestAnimationFrame(sizeTableToViewport);
 
         const debouncedResize = debounce(sizeTableToViewport, 120);
@@ -1397,6 +1517,7 @@
                 selectedIds.clear();
                 syncBulkBar();
                 syncBucketUi();
+                renderActiveFilterChips();
                 dt.ajax.reload();
             });
         }
@@ -1412,25 +1533,76 @@
         ].forEach((el) => {
             if (el) {
                 el.addEventListener("change", () => {
+                    renderActiveFilterChips();
                     dt.ajax.reload();
                 });
             }
         });
 
+        function resetAllFilters() {
+            [
+                statusFilterEl,
+                groupFilterEl,
+                depositMasterFilterEl,
+                orderFromEl,
+                orderToEl,
+                deliveryFromEl,
+                deliveryToEl,
+            ].forEach((el) => {
+                if (el) el.value = "";
+            });
+            if (searchInputEl) {
+                searchInputEl.value = "";
+            }
+            renderActiveFilterChips();
+            dt.search("").draw();
+        }
+
         if (resetFiltersBtn) {
-            resetFiltersBtn.addEventListener("click", () => {
-                [
-                    statusFilterEl,
-                    groupFilterEl,
-                    depositMasterFilterEl,
-                    orderFromEl,
-                    orderToEl,
-                    deliveryFromEl,
-                    deliveryToEl,
-                ].forEach((el) => {
-                    if (el) el.value = "";
-                });
-                dt.search("").draw();
+            resetFiltersBtn.addEventListener("click", resetAllFilters);
+        }
+
+        if (filtersDoneEl && filtersBtnEl) {
+            filtersDoneEl.addEventListener("click", () => {
+                if (
+                    window.bootstrap &&
+                    window.bootstrap.Dropdown &&
+                    typeof window.bootstrap.Dropdown.getOrCreateInstance ===
+                        "function"
+                ) {
+                    window.bootstrap.Dropdown.getOrCreateInstance(
+                        filtersBtnEl,
+                    ).hide();
+                }
+            });
+        }
+
+        if (activeChipsEl) {
+            activeChipsEl.addEventListener("click", (event) => {
+                const btn = event.target.closest(
+                    "button[data-gf-clear-filter]",
+                );
+                if (!btn) return;
+                const key = btn.dataset.gfClearFilter;
+                if (key === "all") {
+                    resetAllFilters();
+                    return;
+                }
+                if (key === "status" && statusFilterEl) {
+                    statusFilterEl.value = "";
+                } else if (key === "group" && groupFilterEl) {
+                    groupFilterEl.value = "";
+                } else if (key === "deposit_master" && depositMasterFilterEl) {
+                    depositMasterFilterEl.value = "";
+                } else if (key === "order_date") {
+                    if (orderFromEl) orderFromEl.value = "";
+                    if (orderToEl) orderToEl.value = "";
+                } else if (key === "delivery_date") {
+                    if (deliveryFromEl) deliveryFromEl.value = "";
+                    if (deliveryToEl) deliveryToEl.value = "";
+                }
+                renderActiveFilterChips();
+                dt.ajax.reload();
             });
         }
 

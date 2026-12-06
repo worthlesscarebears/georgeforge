@@ -3,8 +3,7 @@
 {% load static %}
 {% block details %}
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-        <div class="d-flex flex-wrap align-items-center gap-3">
-            <h4 class="mb-0">{% translate "Manage Orders" %}</h4>
+        <div class="d-flex flex-wrap align-items-center gap-2">
             <div class="btn-group btn-group-sm"
                  role="group"
                  aria-label="{% translate 'Order View' %}"
@@ -18,6 +17,29 @@
                 <button type="button"
                         class="btn btn-outline-primary"
                         data-gf-bucket="all">{% translate "All Orders" %}</button>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-3 px-2 py-1 rounded border bg-body-tertiary gf-kpi-strip"
+                 id="gf-summary-bar">
+                <span class="gf-kpi-item">
+                    <span class="text-muted gf-kpi-label">{% translate "Orders / Units" %}</span>
+                    <strong class="gf-num" id="gf-kpi-orders">0 / 0</strong>
+                </span>
+                <span class="gf-kpi-item">
+                    <span class="text-muted gf-kpi-label">{% translate "Total" %}</span>
+                    <strong class="gf-num" id="gf-kpi-total">0.00 ISK</strong>
+                </span>
+                <span class="gf-kpi-item">
+                    <span class="text-muted gf-kpi-label">{% translate "Deposits" %}</span>
+                    <strong class="gf-num" id="gf-kpi-paid">0.00 ISK</strong>
+                </span>
+                <span class="gf-kpi-item">
+                    <span class="text-muted gf-kpi-label">{% translate "Remaining" %}</span>
+                    <strong class="gf-num" id="gf-kpi-remaining">0.00 ISK</strong>
+                </span>
+                <span class="gf-kpi-item">
+                    <span class="text-muted gf-kpi-label">{% translate "Profit" %}</span>
+                    <strong class="gf-num text-success" id="gf-kpi-profit">0.00 ISK</strong>
+                </span>
             </div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -45,108 +67,109 @@
             </button>
         </div>
     </div>
-    <div class="row g-2 mb-2" id="gf-summary-bar">
-        <div class="col-6 col-md-4 col-xl">
-            <div class="card gf-kpi-card h-100">
-                <div class="card-body py-1 px-2">
-                    <div class="text-muted gf-kpi-label">{% translate "Orders / Units" %}</div>
-                    <div class="fw-bold gf-num gf-kpi-value" id="gf-kpi-orders">0 / 0</div>
-                </div>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2"
+         id="gf-toolbar-row">
+        <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
+            <div class="input-group input-group-sm gf-search-group">
+                <span class="input-group-text">
+                    <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                </span>
+                <input type="search"
+                       id="gf-search-input"
+                       class="form-control"
+                       placeholder="{% translate 'Search pilot, item, group, status, system, notes, or #ID...' %}"
+                       aria-label="{% translate 'Search orders' %}"
+                       autocomplete="off" />
             </div>
-        </div>
-        <div class="col-6 col-md-4 col-xl">
-            <div class="card gf-kpi-card h-100">
-                <div class="card-body py-1 px-2">
-                    <div class="text-muted gf-kpi-label">{% translate "Total Value" %}</div>
-                    <div class="fw-bold gf-num gf-kpi-value" id="gf-kpi-total">0.00 ISK</div>
-                </div>
-            </div>
-        </div>
-        <div class="col-6 col-md-4 col-xl">
-            <div class="card gf-kpi-card h-100">
-                <div class="card-body py-1 px-2">
-                    <div class="text-muted gf-kpi-label">{% translate "Deposits" %}</div>
-                    <div class="fw-bold gf-num gf-kpi-value" id="gf-kpi-paid">0.00 ISK</div>
-                </div>
-            </div>
-        </div>
-        <div class="col-6 col-md-6 col-xl">
-            <div class="card gf-kpi-card h-100">
-                <div class="card-body py-1 px-2">
-                    <div class="text-muted gf-kpi-label">{% translate "Remaining" %}</div>
-                    <div class="fw-bold gf-num gf-kpi-value" id="gf-kpi-remaining">0.00 ISK</div>
-                </div>
-            </div>
-        </div>
-        <div class="col-12 col-md-6 col-xl">
-            <div class="card gf-kpi-card h-100">
-                <div class="card-body py-1 px-2">
-                    <div class="text-muted gf-kpi-label">{% translate "Profit" %}</div>
-                    <div class="fw-bold text-success gf-num gf-kpi-value" id="gf-kpi-profit">0.00 ISK</div>
-                </div>
-            </div>
-        </div>
-    </div>
-    <div class="card mb-2 gf-filter-bar">
-        <div class="card-body py-2 px-2">
-            <div class="d-flex flex-wrap align-items-end gap-2">
-                <div class="gf-filter-field">
-                    <label for="gf-filter-status" class="form-label gf-filter-label mb-1">{% translate "Status" %}</label>
-                    <select id="gf-filter-status" class="form-select form-select-sm">
-                        <option value="">{% translate "All statuses" %}</option>
-                        {% for value, label in active_status_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-                    </select>
-                </div>
-                <div class="gf-filter-field">
-                    <label for="gf-filter-group" class="form-label gf-filter-label mb-1">{% translate "Group" %}</label>
-                    <select id="gf-filter-group" class="form-select form-select-sm">
-                        <option value="">{% translate "All groups" %}</option>
-                        {% for group in item_groups %}<option value="{{ group.id }}">{{ group.name }}</option>{% endfor %}
-                    </select>
-                </div>
-                <div class="gf-filter-field gf-filter-field-wide">
-                    <label for="gf-filter-deposit-master"
-                           class="form-label gf-filter-label mb-1">
-                        {% translate "Deposit Taken from Master Wallet" %}
-                    </label>
-                    <select id="gf-filter-deposit-master" class="form-select form-select-sm">
-                        <option value="">{% translate "All" %}</option>
-                        <option value="yes">{% translate "Yes" %}</option>
-                        <option value="no">{% translate "No" %}</option>
-                    </select>
-                </div>
-                <div class="gf-filter-dates">
-                    <label class="form-label gf-filter-label mb-1">{% translate "Order Date" %}</label>
-                    <div class="input-group input-group-sm">
-                        <input type="date"
-                               id="gf-filter-order-from"
-                               class="form-control"
-                               aria-label="{% translate 'Order date from' %}" />
-                        <input type="date"
-                               id="gf-filter-order-to"
-                               class="form-control"
-                               aria-label="{% translate 'Order date to' %}" />
+            <div class="dropdown">
+                <button class="btn btn-outline-secondary btn-sm dropdown-toggle"
+                        type="button"
+                        id="gf-filters-btn"
+                        data-bs-toggle="dropdown"
+                        data-bs-auto-close="outside"
+                        aria-expanded="false">
+                    <i class="fa-solid fa-filter me-1" aria-hidden="true"></i>
+                    {% translate "Filters" %}
+                    <span class="badge text-bg-primary ms-1 d-none" id="gf-filters-count">0</span>
+                </button>
+                <div class="dropdown-menu p-3 gf-filter-popover"
+                     id="gf-filter-popover"
+                     aria-labelledby="gf-filters-btn">
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <label for="gf-filter-status" class="form-label gf-filter-label mb-1">{% translate "Status" %}</label>
+                            <select id="gf-filter-status" class="form-select form-select-sm">
+                                <option value="">{% translate "All statuses" %}</option>
+                                {% for value, label in active_status_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label for="gf-filter-group" class="form-label gf-filter-label mb-1">{% translate "Group" %}</label>
+                            <select id="gf-filter-group" class="form-select form-select-sm">
+                                <option value="">{% translate "All groups" %}</option>
+                                {% for group in item_groups %}<option value="{{ group.id }}">{{ group.name }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label for="gf-filter-deposit-master"
+                                   class="form-label gf-filter-label mb-1">
+                                {% translate "Deposit Taken from Master Wallet" %}
+                            </label>
+                            <select id="gf-filter-deposit-master" class="form-select form-select-sm">
+                                <option value="">{% translate "All" %}</option>
+                                <option value="yes">{% translate "Yes" %}</option>
+                                <option value="no">{% translate "No" %}</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label gf-filter-label mb-1">{% translate "Order Date" %}</label>
+                            <div class="input-group input-group-sm">
+                                <input type="date"
+                                       id="gf-filter-order-from"
+                                       class="form-control"
+                                       aria-label="{% translate 'Order date from' %}" />
+                                <input type="date"
+                                       id="gf-filter-order-to"
+                                       class="form-control"
+                                       aria-label="{% translate 'Order date to' %}" />
+                            </div>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label gf-filter-label mb-1">{% translate "Delivery Date" %}</label>
+                            <div class="input-group input-group-sm">
+                                <input type="date"
+                                       id="gf-filter-delivery-from"
+                                       class="form-control"
+                                       aria-label="{% translate 'Delivery date from' %}" />
+                                <input type="date"
+                                       id="gf-filter-delivery-to"
+                                       class="form-control"
+                                       aria-label="{% translate 'Delivery date to' %}" />
+                            </div>
+                        </div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top">
+                        <button type="button"
+                                class="btn btn-outline-secondary btn-sm"
+                                id="gf-filter-reset">{% translate "Reset all" %}</button>
+                        <button type="button"
+                                class="btn btn-primary btn-sm"
+                                id="gf-filters-done">{% translate "Done" %}</button>
                     </div>
                 </div>
-                <div class="gf-filter-dates">
-                    <label class="form-label gf-filter-label mb-1">{% translate "Delivery Date" %}</label>
-                    <div class="input-group input-group-sm">
-                        <input type="date"
-                               id="gf-filter-delivery-from"
-                               class="form-control"
-                               aria-label="{% translate 'Delivery date from' %}" />
-                        <input type="date"
-                               id="gf-filter-delivery-to"
-                               class="form-control"
-                               aria-label="{% translate 'Delivery date to' %}" />
-                    </div>
-                </div>
-                <div>
-                    <button type="button"
-                            class="btn btn-outline-secondary btn-sm"
-                            id="gf-filter-reset">{% translate "Reset" %}</button>
-                </div>
             </div>
+            <div class="d-flex flex-wrap align-items-center gap-1"
+                 id="gf-active-chips"></div>
+        </div>
+        <div class="d-flex align-items-center gap-1">
+            <select id="gf-page-length"
+                    class="form-select form-select-sm w-auto"
+                    aria-label="{% translate 'Rows per page' %}">
+                <option value="10">10 / pg</option>
+                <option value="25" selected>25 / pg</option>
+                <option value="50">50 / pg</option>
+                <option value="100">100 / pg</option>
+            </select>
         </div>
     </div>
     <div class="card border-primary bg-body-tertiary d-none py-2 px-3 mb-2 flex-row align-items-center justify-content-between flex-wrap gap-2"
