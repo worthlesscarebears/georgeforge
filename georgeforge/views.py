@@ -6,7 +6,8 @@ import itertools
 import json
 import logging
 import uuid
-from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from datetime import datetime, time
+from decimal import ROUND_DOWN, Decimal
 from operator import attrgetter
 
 # Third Party
@@ -15,24 +16,46 @@ from django_celery_beat.models import CrontabSchedule, PeriodicTask
 # Django
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
+from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.handlers.wsgi import WSGIRequest
-from django.db.models import Q
-from django.http import HttpResponse, JsonResponse
+from django.db import transaction
+from django.db.models import (
+    Case,
+    CharField,
+    Count,
+    DecimalField,
+    ExpressionWrapper,
+    F,
+    Q,
+    Sum,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce
+from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import redirect, render
 from django.template.defaultfilters import pluralize
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 # Alliance Auth
 from allianceauth.eveonline.models import EveCharacter
 
 # Alliance Auth (External Libs)
-from eve_sde.models import ItemType
+from eve_sde.models import ItemGroup, ItemType
 
 # George Forge
-from georgeforge.forms import BulkImportStoreItemsForm
+from georgeforge.forms import (
+    BulkImportStoreItemsForm,
+    OrderBulkUpdateForm,
+    OrderCreateForm,
+    OrderPatchForm,
+    OrdersDataQueryForm,
+    first_form_error,
+)
 from georgeforge.models import (
     AffiliationDiscount,
     DeliverySystem,
@@ -60,11 +83,37 @@ CHECKOUT_SESSION_KEY = "georgeforge_checkout"
 
 ORDER_SELECT_RELATED = (
     "user__profile__main_character",
-    "eve_type",
+    "eve_type__group__category",
     "deliverysystem",
     "voucher_code",
     "affiliation_discount",
 )
+
+ISK_DECIMAL_FIELD = DecimalField(max_digits=25, decimal_places=2)
+# EVE SDE ItemCategory ID for Ships; ship orders stay grouped by specific ship
+# class (ItemGroup), while non-ship items roll up to their ItemCategory (e.g.
+# Module, Blueprint, Fighter, Charge, Deployable).
+EVE_SHIP_CATEGORY_ID = 6
+
+
+def _order_group_label(eve_type) -> str:
+    """Return specific EVE ItemGroup name for ships, or ItemCategory name otherwise."""
+    group = getattr(eve_type, "group", None)
+    if group is None:
+        return ""
+    category = getattr(group, "category", None)
+    if category is not None and category.id != EVE_SHIP_CATEGORY_ID:
+        return category.name
+    return group.name
+
+
+def _order_date_iso(dt: datetime | None) -> str:
+    """Return a YYYY-MM-DD string for an Order.created_at timestamp."""
+    if dt is None:
+        return ""
+    if timezone.is_aware(dt):
+        dt = timezone.localtime(dt)
+    return dt.date().isoformat()
 
 
 @login_required
@@ -574,12 +623,13 @@ def _create_orders(
     for line in lines:
         line_total = line["line_total"]
         allocation = line.get("discount_amount", Decimal("0"))
+        effective_total = line_total - allocation
 
         orders.append(
             Order.objects.create(
                 user=order_user,
                 price=line["for_sale"].price,
-                totalcost=line_total - allocation,
+                totalcost=effective_total,
                 deposit=_line_deposit(line),
                 # only a line that actually took a discount has a "before" price
                 original_price=line_total if allocation > 0 else None,
@@ -809,79 +859,279 @@ def all_orders(request: WSGIRequest) -> HttpResponse:
     :param request: WSGIRequest:
 
     """
+    order_group_ids = set(
+        Order.objects.values_list("eve_type__group_id", flat=True).distinct()
+    )
+    store_group_ids = set(
+        ForSale.objects.values_list("eve_type__group_id", flat=True).distinct()
+    )
+    group_ids = {gid for gid in (order_group_ids | store_group_ids) if gid is not None}
+
+    group_options_by_key = {}
+    for group in (
+        ItemGroup.objects.filter(id__in=group_ids)
+        .select_related("category")
+        .order_by("name")
+    ):
+        if group.category_id and group.category_id != EVE_SHIP_CATEGORY_ID:
+            key = f"c:{group.category_id}"
+            label = group.category.name
+        else:
+            key = f"g:{group.id}"
+            label = group.name
+        group_options_by_key[key] = {"id": key, "name": label}
+
+    item_groups = sorted(
+        group_options_by_key.values(), key=lambda entry: entry["name"].lower()
+    )
+
+    delivery_systems = [
+        {"id": ds.system_id, "name": ds.friendly}
+        for ds in DeliverySystem.objects.filter(enabled=True)
+        .select_related("system")
+        .order_by("system__name")
+    ]
+    _target_user, manager_character_name, _manager_error = _manager_order_target()
+
+    all_status_choices = [(v, str(lbl)) for v, lbl in Order.OrderStatus.choices]
+    active_status_choices = [
+        (v, str(lbl))
+        for v, lbl in Order.OrderStatus.choices
+        if v < Order.OrderStatus.DELIVERED
+    ]
+    completed_status_choices = [
+        (v, str(lbl))
+        for v, lbl in Order.OrderStatus.choices
+        if v >= Order.OrderStatus.DELIVERED
+    ]
+
     context = {
-        "active_status_choices": [
-            (v, str(lbl))
-            for v, lbl in Order.OrderStatus.choices
-            if v < Order.OrderStatus.DELIVERED
-        ],
-        "completed_status_choices": [
-            (v, str(lbl))
-            for v, lbl in Order.OrderStatus.choices
-            if v >= Order.OrderStatus.DELIVERED
-        ],
+        "all_status_choices": all_status_choices,
+        "active_status_choices": active_status_choices,
+        "completed_status_choices": completed_status_choices,
+        "item_groups": item_groups,
+        "delivery_systems": delivery_systems,
+        "manager_character_name": manager_character_name,
         "orders_meta": {
             "statuses": [
                 {"value": v, "label": str(lbl)} for v, lbl in Order.OrderStatus.choices
             ],
-            "deliverySystems": [
-                {"id": ds.system_id, "name": ds.friendly}
-                for ds in DeliverySystem.objects.filter(enabled=True)
-                .select_related("system")
-                .order_by("system__name")
-            ],
+            "deliverySystems": delivery_systems,
+            "itemGroups": item_groups,
+            "managerCharacterName": manager_character_name or "",
+            "urls": {
+                "create": reverse("georgeforge:order_create"),
+                "bulkUpdate": reverse("georgeforge:order_bulk_update"),
+                "lookupItems": reverse("georgeforge:order_lookup_items"),
+                "lookupUsers": reverse("georgeforge:order_lookup_users"),
+                "exportCsv": reverse("georgeforge:orders_export_csv"),
+            },
         },
     }
 
     return render(request, "georgeforge/views/all_orders.html", context)
 
 
-@login_required
-@require_GET
-def orders_data(request: WSGIRequest) -> JsonResponse:
-    """Server-side DataTables 2 JSON endpoint for orders."""
-    scope = request.GET.get("scope", "")
-    if scope == "mine":
-        if not request.user.has_perm("georgeforge.place_order"):
-            return JsonResponse({"error": str(_("Permission denied"))}, status=403)
-    elif scope == "all":
-        if not request.user.has_perm("georgeforge.manage_store"):
-            return JsonResponse({"error": str(_("Permission denied"))}, status=403)
-    else:
-        return JsonResponse({"error": str(_("Invalid scope"))}, status=400)
+def _compute_orders_summary(qs) -> tuple[int, dict]:
+    """Compute filtered row count and spreadsheet-style KPI totals in one query.
 
-    bucket = request.GET.get("bucket", "")
-    if bucket not in ("active", "completed"):
-        return JsonResponse({"error": str(_("Invalid bucket"))}, status=400)
+    Rejected/Cancelled orders contribute 0 to value, paid, and remaining
+    to mirror spreadsheet totals.
+    """
+    non_rejected = ~Q(status=Order.OrderStatus.REJECTED)
+    zero = Value(Decimal("0.00"), output_field=ISK_DECIMAL_FIELD)
+    agg = qs.aggregate(
+        _filtered_count=Count("id"),
+        order_count=Count("id", filter=non_rejected),
+        total_units=Coalesce(Sum("quantity", filter=non_rejected), Value(0)),
+        total_value=Coalesce(
+            Sum(
+                Case(
+                    When(non_rejected, then=F("totalcost")),
+                    default=zero,
+                    output_field=ISK_DECIMAL_FIELD,
+                )
+            ),
+            zero,
+        ),
+        total_paid=Coalesce(
+            Sum(
+                Case(
+                    When(non_rejected, then=F("paid")),
+                    default=zero,
+                    output_field=ISK_DECIMAL_FIELD,
+                )
+            ),
+            zero,
+        ),
+        total_remaining=Coalesce(
+            Sum(
+                Case(
+                    When(non_rejected, then=F("totalcost") - F("paid")),
+                    default=zero,
+                    output_field=ISK_DECIMAL_FIELD,
+                )
+            ),
+            zero,
+        ),
+    )
+
+    def _fmt_dec(val) -> str:
+        dec = Decimal(val or 0).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        return str(dec)
+
+    summary = {
+        "order_count": int(agg["order_count"] or 0),
+        "total_units": int(agg["total_units"] or 0),
+        "total_value": _fmt_dec(agg["total_value"]),
+        "total_paid": _fmt_dec(agg["total_paid"]),
+        "total_remaining": _fmt_dec(agg["total_remaining"]),
+    }
+    return int(agg["_filtered_count"] or 0), summary
+
+
+def _serialize_order_row(order: Order, *, is_admin: bool) -> dict:
+    """Serialize an Order instance into the DataTables JSON row shape."""
+    main_character = getattr(
+        getattr(order.user, "profile", None), "main_character", None
+    )
+    main_char_name = (
+        main_character.character_name if main_character else order.user.username
+    )
+    if order.voucher_code:
+        discount_label = order.voucher_code.code
+    elif order.affiliation_discount:
+        discount_label = order.affiliation_discount.name
+    else:
+        discount_label = ""
+
+    group_label = _order_group_label(order.eve_type)
+
+    row = {
+        "id": order.id,
+        "created_at": _order_date_iso(order.created_at),
+        "character_name": main_char_name,
+        "eve_type_id": order.eve_type_id,
+        "eve_type_name": order.eve_type.name,
+        "group_id": order.eve_type.group_id,
+        "group_name": group_label,
+        "icon_url": evetype_icon_url(order.eve_type_id),
+        "pip_url": evetype_pip_url(order.eve_type.meta_group_id_raw),
+        "quantity": order.quantity,
+        "delivery_system_id": order.deliverysystem_id,
+        "delivery_system_name": order.deliverysystem.name,
+        "price": str(order.price),
+        "subtotal": str(order.subtotal),
+        "paid": str(order.paid),
+        "totalcost": str(order.totalcost),
+        "effective_total": str(order.effective_total),
+        "deposit": str(order.deposit),
+        "deposit_taken_from_master": bool(order.deposit_taken_from_master),
+        "remaining": str(order.remaining),
+        "discount_amount": str(order.discount_amount),
+        "discount_label": discount_label,
+        "status": order.status,
+        "status_display": str(order.get_status_display()),
+        "estimated_delivery_date": order.estimated_delivery_date,
+        "delivered_at": order.delivered_at.isoformat() if order.delivered_at else "",
+        "time_to_complete": order.time_to_complete,
+        "notes": order.notes if is_admin else "",
+        "cart_session_id": order.cart_session_id,
+    }
+    if is_admin:
+        row["urls"] = {
+            "update": reverse("georgeforge:order_update", args=[order.id]),
+        }
+    return row
+
+
+class _CsvEchoBuffer:
+    """Minimal file-like buffer for streaming csv.writer rows."""
+
+    def write(self, value: str) -> str:
+        return value
+
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe_cell(value) -> str:
+    """Neutralize spreadsheet formula prefixes in free-text CSV cells."""
+    if value is None:
+        return ""
+    text = str(value)
+    if text and text[0] in _CSV_FORMULA_PREFIXES:
+        return f"'{text}"
+    return text
+
+
+def _build_orders_querysets(request: WSGIRequest, cd: dict):
+    """Build (base_qs, filtered_qs, has_filter) from validated OrdersDataQueryForm data."""
+    scope = cd["scope"]
+    bucket = cd["bucket"]
 
     base_qs = Order.objects.select_related(*ORDER_SELECT_RELATED)
     if scope == "mine":
         base_qs = base_qs.filter(user=request.user)
     if bucket == "active":
         base_qs = base_qs.filter(status__lt=Order.OrderStatus.DELIVERED)
-    else:
+    elif bucket == "completed":
         base_qs = base_qs.filter(status__gte=Order.OrderStatus.DELIVERED)
-
-    records_total = base_qs.count()
 
     filtered_qs = base_qs
     has_filter = False
 
-    status_filter_raw = (request.GET.get("status_filter") or "").strip()
-    if status_filter_raw:
-        try:
-            status_filter = int(status_filter_raw)
-        except ValueError:
-            status_filter = None
-        if status_filter in Order.OrderStatus.values:
-            filtered_qs = filtered_qs.filter(status=status_filter)
+    if cd["status_values"]:
+        filtered_qs = filtered_qs.filter(status__in=cd["status_values"])
+        has_filter = True
+
+    if scope == "all":
+        if cd["cat_ids"] or cd["group_ids"]:
+            group_q = Q()
+            if cd["cat_ids"]:
+                group_q |= Q(eve_type__group__category_id__in=cd["cat_ids"])
+            if cd["group_ids"]:
+                group_q |= Q(eve_type__group_id__in=cd["group_ids"])
+            filtered_qs = filtered_qs.filter(group_q)
             has_filter = True
 
-    search_value = (request.GET.get("search[value]") or "").strip()
+        if cd["deposit_taken_filter"] is not None:
+            filtered_qs = filtered_qs.filter(
+                deposit_taken_from_master=cd["deposit_taken_filter"]
+            )
+            has_filter = True
+
+        if cd["order_date_from"] is not None:
+            start_dt = timezone.make_aware(
+                datetime.combine(cd["order_date_from"], time.min)
+            )
+            filtered_qs = filtered_qs.filter(created_at__gte=start_dt)
+            has_filter = True
+
+        if cd["order_date_to"] is not None:
+            end_dt = timezone.make_aware(
+                datetime.combine(cd["order_date_to"], time.max)
+            )
+            filtered_qs = filtered_qs.filter(created_at__lte=end_dt)
+            has_filter = True
+
+        if cd["delivery_date_from"] is not None:
+            filtered_qs = filtered_qs.filter(delivered_at__gte=cd["delivery_date_from"])
+            has_filter = True
+
+        if cd["delivery_date_to"] is not None:
+            filtered_qs = filtered_qs.filter(delivered_at__lte=cd["delivery_date_to"])
+            has_filter = True
+
+    search_value = (
+        request.GET.get("search[value]") or request.GET.get("search") or ""
+    ).strip()
     if search_value:
         has_filter = True
         search_q = (
             Q(eve_type__name__icontains=search_value)
+            | Q(eve_type__group__name__icontains=search_value)
+            | Q(eve_type__group__category__name__icontains=search_value)
             | Q(deliverysystem__name__icontains=search_value)
             | Q(estimated_delivery_date__icontains=search_value)
         )
@@ -899,53 +1149,61 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
             search_q |= Q(status__in=matching_statuses)
 
         if scope == "all":
-            search_q |= Q(
-                user__profile__main_character__character_name__icontains=search_value
-            ) | Q(user__username__icontains=search_value)
-            if bucket == "active":
-                search_q |= Q(notes__icontains=search_value)
+            search_q |= (
+                Q(user__profile__main_character__character_name__icontains=search_value)
+                | Q(user__username__icontains=search_value)
+                | Q(notes__icontains=search_value)
+            )
 
         filtered_qs = filtered_qs.filter(search_q)
 
-    records_filtered = filtered_qs.count() if has_filter else records_total
+    return base_qs, filtered_qs, has_filter
 
-    try:
-        draw = int(request.GET.get("draw", 1))
-    except (TypeError, ValueError):
-        draw = 1
 
-    try:
-        start = max(0, int(request.GET.get("start", 0)))
-    except (TypeError, ValueError):
-        start = 0
-
-    try:
-        length = max(1, min(int(request.GET.get("length", 25)), 100))
-    except (TypeError, ValueError):
-        length = 25
-
+def _apply_orders_ordering(request: WSGIRequest, filtered_qs, scope: str):
+    """Apply DataTables 2 ordering and computed-column annotations to an Order queryset."""
     sort_field_map = {
         "id": "id",
+        "created_at": "created_at",
         "eve_type_name": "eve_type__name",
+        "group_name": "_sort_group_name",
         "quantity": "quantity",
         "delivery_system_name": "deliverysystem__name",
+        "price": "price",
+        "subtotal": "_sort_subtotal",
+        "totalcost": "totalcost",
+        "effective_total": "_sort_effective_total",
         "paid": "paid",
+        "deposit_taken_from_master": "deposit_taken_from_master",
+        "remaining": "_sort_remaining",
         "status": "status",
         "estimated_delivery_date": "estimated_delivery_date",
+        "delivered_at": "delivered_at",
     }
     if scope == "all":
         sort_field_map["character_name"] = (
             "user__profile__main_character__character_name"
         )
         positional_columns = [
+            "",
             "id",
+            "created_at",
             "character_name",
             "eve_type_name",
+            "group_name",
             "quantity",
-            "delivery_system_name",
+            "price",
+            "subtotal",
+            "effective_total",
             "paid",
+            "deposit_taken_from_master",
+            "remaining",
             "status",
             "estimated_delivery_date",
+            "delivered_at",
+            "time_to_complete",
+            "delivery_system_name",
+            "notes",
         ]
     else:
         positional_columns = [
@@ -959,6 +1217,7 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
         ]
 
     order_by_fields = []
+    annotations_needed = set()
     order_idx = 0
     while True:
         col_param = request.GET.get(f"order[{order_idx}][column]")
@@ -978,110 +1237,238 @@ def orders_data(request: WSGIRequest) -> JsonResponse:
 
         db_field = sort_field_map.get(col_key)
         if db_field:
+            if db_field.startswith("_sort_"):
+                annotations_needed.add(db_field)
             prefix = "-" if direction == "desc" else ""
             order_by_fields.append(f"{prefix}{db_field}")
+
+    if annotations_needed:
+        non_rejected = ~Q(status=Order.OrderStatus.REJECTED)
+        zero = Value(Decimal("0.00"), output_field=ISK_DECIMAL_FIELD)
+        ann = {}
+        if "_sort_group_name" in annotations_needed:
+            ann["_sort_group_name"] = Case(
+                When(
+                    eve_type__group__category_id=EVE_SHIP_CATEGORY_ID,
+                    then=F("eve_type__group__name"),
+                ),
+                default=Coalesce(
+                    F("eve_type__group__category__name"),
+                    F("eve_type__group__name"),
+                ),
+                output_field=CharField(),
+            )
+        if "_sort_subtotal" in annotations_needed:
+            ann["_sort_subtotal"] = Coalesce(
+                F("original_price"),
+                ExpressionWrapper(
+                    F("price") * F("quantity"), output_field=ISK_DECIMAL_FIELD
+                ),
+            )
+        if "_sort_effective_total" in annotations_needed:
+            ann["_sort_effective_total"] = Case(
+                When(non_rejected, then=F("totalcost")),
+                default=zero,
+                output_field=ISK_DECIMAL_FIELD,
+            )
+        if "_sort_remaining" in annotations_needed:
+            ann["_sort_remaining"] = Case(
+                When(non_rejected, then=F("totalcost") - F("paid")),
+                default=zero,
+                output_field=ISK_DECIMAL_FIELD,
+            )
+        filtered_qs = filtered_qs.annotate(**ann)
 
     if not order_by_fields:
         order_by_fields = ["-id"]
     elif not any(field.lstrip("-") == "id" for field in order_by_fields):
         order_by_fields.append("-id")
 
-    page = filtered_qs.order_by(*order_by_fields)[start : start + length]
-    include_admin_active = scope == "all" and bucket == "active"
+    return filtered_qs.order_by(*order_by_fields)
 
-    data = []
-    for order in page:
-        main_character = getattr(
-            getattr(order.user, "profile", None), "main_character", None
-        )
-        main_char_name = (
-            main_character.character_name if main_character else order.user.username
-        )
-        if order.voucher_code:
-            discount_label = order.voucher_code.code
-        elif order.affiliation_discount:
-            discount_label = order.affiliation_discount.name
-        else:
-            discount_label = ""
 
-        row = {
-            "id": order.id,
-            "character_name": main_char_name,
-            "eve_type_id": order.eve_type_id,
-            "eve_type_name": order.eve_type.name,
-            "icon_url": evetype_icon_url(order.eve_type_id),
-            "pip_url": evetype_pip_url(order.eve_type.meta_group_id_raw),
-            "quantity": order.quantity,
-            "delivery_system_id": order.deliverysystem_id,
-            "delivery_system_name": order.deliverysystem.name,
-            "paid": str(order.paid),
-            "totalcost": str(order.totalcost),
-            "deposit": str(order.deposit),
-            "discount_amount": str(order.discount_amount),
-            "discount_label": discount_label,
-            "status": order.status,
-            "status_display": str(order.get_status_display()),
-            "estimated_delivery_date": order.estimated_delivery_date,
-            "notes": order.notes if include_admin_active else "",
-            "cart_session_id": order.cart_session_id,
-        }
-        if include_admin_active:
-            row["urls"] = {
-                "status": reverse("georgeforge:order_update_status", args=[order.id]),
-                "paid": reverse("georgeforge:order_update_paid", args=[order.id]),
-                "system": reverse("georgeforge:order_update_system", args=[order.id]),
-                "estimated_date": reverse(
-                    "georgeforge:order_update_estimated_date", args=[order.id]
-                ),
-            }
-        data.append(row)
+@login_required
+@require_GET
+def orders_data(request: WSGIRequest) -> JsonResponse:
+    """Server-side DataTables 2 JSON endpoint for orders."""
+    query_form = OrdersDataQueryForm(request.GET)
+    if not query_form.is_valid():
+        return JsonResponse({"error": first_form_error(query_form)}, status=400)
 
-    return JsonResponse(
-        {
-            "draw": draw,
-            "recordsTotal": records_total,
-            "recordsFiltered": records_filtered,
-            "data": data,
-        }
-    )
+    cd = query_form.cleaned_data
+    scope = cd["scope"]
+
+    if scope == "mine":
+        if not request.user.has_perm("georgeforge.place_order"):
+            return JsonResponse({"error": str(_("Permission denied"))}, status=403)
+    elif not request.user.has_perm("georgeforge.manage_store"):
+        return JsonResponse({"error": str(_("Permission denied"))}, status=403)
+
+    base_qs, filtered_qs, has_filter = _build_orders_querysets(request, cd)
+
+    summary = None
+    if scope == "all":
+        records_filtered, summary = _compute_orders_summary(filtered_qs)
+        records_total = base_qs.count() if has_filter else records_filtered
+    else:
+        records_total = base_qs.count()
+        records_filtered = filtered_qs.count() if has_filter else records_total
+
+    draw = cd["draw"]
+    start = cd["start"]
+    length = cd["length"]
+
+    ordered_qs = _apply_orders_ordering(request, filtered_qs, scope)
+    page = ordered_qs[start : start + length]
+    is_admin = scope == "all"
+    data = [_serialize_order_row(order, is_admin=is_admin) for order in page]
+
+    response_payload = {
+        "draw": draw,
+        "recordsTotal": records_total,
+        "recordsFiltered": records_filtered,
+        "data": data,
+    }
+    if summary is not None:
+        response_payload["summary"] = summary
+
+    return JsonResponse(response_payload)
 
 
 @login_required
 @permission_required("georgeforge.manage_store")
-@require_POST
-def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
-    """AJAX endpoint to update order status
+@require_GET
+def orders_export_csv(request: WSGIRequest) -> StreamingHttpResponse:
+    """Stream filtered and sorted Manage Orders rows as a UTF-8 CSV download."""
+    params = request.GET.copy()
+    params["scope"] = "all"
+    if not params.get("bucket"):
+        params["bucket"] = "all"
 
-    :param request: WSGIRequest:
-    :param order_id: Order ID:
-    :return: JsonResponse:
+    query_form = OrdersDataQueryForm(params)
+    if not query_form.is_valid():
+        return JsonResponse({"error": first_form_error(query_form)}, status=400)
 
-    """
-    try:
-        order = Order.objects.get(id=order_id)
-    except Order.DoesNotExist:
-        return JsonResponse(
-            {"success": False, "error": str(_("Order not found"))}, status=404
-        )
+    cd = query_form.cleaned_data
+    _base_qs, filtered_qs, _has_filter = _build_orders_querysets(request, cd)
+    ordered_qs = _apply_orders_ordering(request, filtered_qs, "all")
 
-    try:
-        status = int(request.POST.get("value"))
-    except (ValueError, TypeError):
-        return JsonResponse(
-            {"success": False, "error": str(_("Invalid status value"))}, status=400
-        )
+    headers = [
+        str(_("#")),
+        str(_("Order Date")),
+        str(_("Pilot")),
+        str(_("Item")),
+        str(_("Group")),
+        str(_("Qty")),
+        str(_("Price / Hull")),
+        str(_("Sub Total")),
+        str(_("Total")),
+        str(_("Deposit")),
+        str(_("Deposit Taken from Master Wallet")),
+        str(_("Remaining")),
+        str(_("Status")),
+        str(_("ETA")),
+        str(_("Delivery Date")),
+        str(_("Time to Complete (Days)")),
+        str(_("System")),
+        str(_("Notes")),
+    ]
 
-    if status not in dict(Order.OrderStatus.choices).keys():
-        return JsonResponse(
-            {"success": False, "error": str(_("Not a valid status"))}, status=400
-        )
+    def row_stream():
+        writer = csv.writer(_CsvEchoBuffer())
+        yield writer.writerow(headers)
+        for order in ordered_qs.iterator(chunk_size=500):
+            main_character = getattr(
+                getattr(order.user, "profile", None), "main_character", None
+            )
+            pilot_name = (
+                main_character.character_name if main_character else order.user.username
+            )
+            ttc = order.time_to_complete
+            yield writer.writerow(
+                [
+                    order.id,
+                    _order_date_iso(order.created_at),
+                    _csv_safe_cell(pilot_name),
+                    _csv_safe_cell(order.eve_type.name),
+                    _csv_safe_cell(_order_group_label(order.eve_type)),
+                    order.quantity,
+                    str(order.price),
+                    str(order.subtotal),
+                    str(order.effective_total),
+                    str(order.paid),
+                    str(_("Yes")) if order.deposit_taken_from_master else str(_("No")),
+                    str(order.remaining),
+                    _csv_safe_cell(order.get_status_display()),
+                    _csv_safe_cell(order.estimated_delivery_date),
+                    order.delivered_at.isoformat() if order.delivered_at else "",
+                    "" if ttc is None else ttc,
+                    _csv_safe_cell(order.deliverysystem.name),
+                    _csv_safe_cell(order.notes),
+                ]
+            )
 
+    today_str = timezone.localdate().isoformat()
+    filename = f"georgeforge-orders-{cd['bucket']}-{today_str}.csv"
+    response = StreamingHttpResponse(
+        row_stream(), content_type="text/csv; charset=utf-8"
+    )
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+def _recalculate_order_totals(order: Order) -> None:
+    """Recalculate line total, discount cap, and required deposit cap."""
+    line_total = (order.price * order.quantity).quantize(
+        Decimal("0.01"), rounding=ROUND_DOWN
+    )
+    if order.discount_amount > 0:
+        order.discount_amount = min(order.discount_amount, line_total)
+        order.original_price = line_total
+        order.totalcost = line_total - order.discount_amount
+    else:
+        order.original_price = None
+        order.totalcost = line_total
+    # a smaller total must not leave the required deposit above the order total
+    order.deposit = min(order.deposit, order.totalcost)
+
+
+def _new_status_side_effects() -> dict:
+    """Create a collector for post-commit status-transition side effects."""
+    return {
+        "dm_orders": {},
+        "cancel_sessions": {},
+        "send_sessions": {},
+    }
+
+
+def _run_status_side_effects(side_effects: dict) -> None:
+    """Execute deduplicated DMs and invoice updates after DB changes commit."""
+    for order in side_effects["dm_orders"].values():
+        send_statusupdate_dm(order)
+    for order in side_effects["cancel_sessions"].values():
+        Order.cancel_invoice(order)
+    for order in side_effects["send_sessions"].values():
+        send_order_invoice(order)
+
+
+def _apply_status_transition(
+    order: Order, status: int, *, side_effects: dict | None = None
+) -> list[dict]:
+    """Apply a status change to an order and collect (or run) side effects."""
     old_status = order.status
     order.status = status
+    if status == Order.OrderStatus.DELIVERED and order.delivered_at is None:
+        order.delivered_at = timezone.localdate()
     order.save()
+
     updated_orders = [
         {"pk": order.pk, "status": status, "display": str(order.get_status_display())}
     ]
+
+    immediate = side_effects is None
+    if immediate:
+        side_effects = _new_status_side_effects()
 
     if order.status != old_status:
         if order.status == Order.OrderStatus.DEPOSIT_RECIEVED:
@@ -1094,7 +1481,7 @@ def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
             for linked_order in linked_orders:
                 linked_order.status = Order.OrderStatus.DEPOSIT_RECIEVED
                 linked_order.save()
-                send_statusupdate_dm(linked_order)
+                side_effects["dm_orders"][linked_order.pk] = linked_order
                 updated_orders.append(
                     {
                         "pk": linked_order.pk,
@@ -1102,28 +1489,132 @@ def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
                         "display": str(linked_order.get_status_display()),
                     }
                 )
-            send_statusupdate_dm(order)
-            Order.cancel_invoice(order)
+            side_effects["dm_orders"][order.pk] = order
+            side_effects["cancel_sessions"][order.cart_session_id] = order
         else:
-            send_statusupdate_dm(order)
+            side_effects["dm_orders"][order.pk] = order
             if order.status == Order.OrderStatus.AWAITING_DEPOSIT:
-                send_order_invoice(order)
+                side_effects["send_sessions"][order.cart_session_id] = order
             if order.status == Order.OrderStatus.REJECTED:
-                Order.cancel_invoice(order)
+                side_effects["cancel_sessions"][order.cart_session_id] = order
                 # Regenerate the session invoice for any remaining line items;
                 # no-op if nothing is left awaiting a deposit.
-                send_order_invoice(order)
+                side_effects["send_sessions"][order.cart_session_id] = order
 
+    if immediate:
+        _run_status_side_effects(side_effects)
+
+    return updated_orders
+
+
+def _parse_json_object(request: WSGIRequest) -> tuple[dict | None, JsonResponse | None]:
+    """Parse a JSON object body (falling back to POST form data when non-JSON)."""
+    content_type = (request.content_type or "").lower()
+    if "application/json" in content_type or request.method == "PATCH":
+        try:
+            payload = json.loads(request.body or b"{}")
+        except json.JSONDecodeError:
+            return None, JsonResponse(
+                {"success": False, "error": str(_("Invalid JSON"))}, status=400
+            )
+        if not isinstance(payload, dict):
+            return None, JsonResponse(
+                {"success": False, "error": str(_("Invalid JSON"))}, status=400
+            )
+        return payload, None
+    return request.POST.dict(), None
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_http_methods(["PATCH", "POST"])
+def order_update(request: WSGIRequest, order_id: int) -> JsonResponse:
+    """Consolidated PATCH/POST endpoint for inline Order field updates."""
+    try:
+        order = Order.objects.select_related(*ORDER_SELECT_RELATED).get(id=order_id)
+    except Order.DoesNotExist:
+        return JsonResponse(
+            {"success": False, "error": str(_("Order not found"))}, status=404
+        )
+
+    payload, err_response = _parse_json_object(request)
+    if err_response is not None:
+        return err_response
+
+    form = OrderPatchForm(payload)
+    if not form.is_valid():
+        return JsonResponse(
+            {"success": False, "error": first_form_error(form)}, status=400
+        )
+
+    cd = form.cleaned_data
+    provided = form.provided_fields
+    updated_orders: list[dict] = []
+    status_side_effects = _new_status_side_effects()
+    old_eta = order.estimated_delivery_date
+    eta_changed = False
+    recalc_totals = False
+
+    with transaction.atomic():
+        if "paid" in provided:
+            order.paid = cd["paid"]
+        if "price" in provided:
+            order.price = cd["price"]
+            recalc_totals = True
+        if "quantity" in provided:
+            order.quantity = cd["quantity"]
+            recalc_totals = True
+        if recalc_totals:
+            _recalculate_order_totals(order)
+        if "deposit_taken_from_master" in provided:
+            order.deposit_taken_from_master = bool(cd["deposit_taken_from_master"])
+        if "notes" in provided:
+            order.notes = (cd["notes"] or "").strip()
+        if "deliverysystem_id" in provided:
+            order.deliverysystem = cd["deliverysystem_id"]
+        if "created_at" in provided:
+            existing_dt = order.created_at
+            if existing_dt is not None:
+                local_dt = (
+                    timezone.localtime(existing_dt)
+                    if timezone.is_aware(existing_dt)
+                    else existing_dt
+                )
+                time_part = local_dt.time()
+            else:
+                time_part = time.min
+            order.created_at = timezone.make_aware(
+                datetime.combine(cd["created_at"], time_part)
+            )
+        if "delivered_at" in provided:
+            order.delivered_at = cd["delivered_at"]
+        if "estimated_delivery_date" in provided:
+            new_eta = (cd["estimated_delivery_date"] or "").strip()
+            order.estimated_delivery_date = new_eta
+            eta_changed = new_eta != old_eta
+
+        if "status" in provided:
+            updated_orders = _apply_status_transition(
+                order, cd["status"], side_effects=status_side_effects
+            )
+        else:
+            order.save()
+
+    _run_status_side_effects(status_side_effects)
+
+    if eta_changed:
+        send_deliverydateupdate_dm(order)
+
+    order = Order.objects.select_related(*ORDER_SELECT_RELATED).get(pk=order.pk)
     logger.info(
-        f"Updated order {order_id} status from {old_status} to {status} by {request.user}"
+        f"Updated order {order_id} ({', '.join(sorted(provided))}) by {request.user}"
     )
 
     return JsonResponse(
         {
             "success": True,
-            "pk": order_id,
-            "newValue": status,
-            "display": str(order.get_status_display()),
+            "pk": order.id,
+            "order": _serialize_order_row(order, is_admin=True),
             "updatedOrders": updated_orders,
         }
     )
@@ -1132,197 +1623,237 @@ def order_update_status(request: WSGIRequest, order_id: int) -> JsonResponse:
 @login_required
 @permission_required("georgeforge.manage_store")
 @require_POST
-def order_update_paid(request: WSGIRequest, order_id: int) -> JsonResponse:
-    """AJAX endpoint to update order paid amount
-
-    :param request: WSGIRequest:
-    :param order_id: Order ID:
-    :return: JsonResponse:
-
-    """
+def order_bulk_update(request: WSGIRequest) -> JsonResponse:
+    """Bulk update a single field across multiple selected orders."""
     try:
-        order = Order.objects.get(id=order_id)
-    except Order.DoesNotExist:
+        payload = json.loads(request.body)
+    except json.JSONDecodeError:
         return JsonResponse(
-            {"success": False, "error": str(_("Order not found"))}, status=404
+            {"success": False, "error": str(_("Invalid JSON"))}, status=400
         )
 
-    raw_value = request.POST.get("value")
-    try:
-        paid = Decimal(raw_value.replace(",", "").strip())
-    except (InvalidOperation, AttributeError, TypeError):
+    form = OrderBulkUpdateForm(payload)
+    if not form.is_valid():
         return JsonResponse(
-            {"success": False, "error": str(_("Invalid paid amount"))}, status=400
+            {"success": False, "error": first_form_error(form)}, status=400
         )
 
-    if not paid.is_finite():
+    cd = form.cleaned_data
+    field = cd["field"]
+    parsed_value = cd["parsed_value"]
+    orders_qs = Order.objects.filter(id__in=cd["order_ids"])
+    orders = list(orders_qs)
+    if not orders:
         return JsonResponse(
-            {"success": False, "error": str(_("Invalid paid amount"))}, status=400
+            {"success": False, "error": str(_("No matching orders found"))},
+            status=404,
         )
 
-    if paid < Decimal("0"):
-        return JsonResponse(
-            {"success": False, "error": str(_("Negative payment not allowed"))},
-            status=400,
-        )
-
-    order.paid = paid
-    order.save()
-
-    logger.info(f"Updated order {order_id} paid amount to {paid} by {request.user}")
-
-    return JsonResponse(
-        {
-            "success": True,
-            "pk": order_id,
-            "newValue": str(order.paid),
-            "paid": str(order.paid),
-            "totalcost": str(order.totalcost),
-            "deposit": str(order.deposit),
-        }
-    )
-
-
-@login_required
-@permission_required("georgeforge.manage_store")
-@require_POST
-def order_update_quantity(request: WSGIRequest, order_id: int) -> JsonResponse:
-    """AJAX endpoint to update order quantity
-
-    :param request: WSGIRequest:
-    :param order_id: Order ID:
-    :return: JsonResponse:
-
-    """
-    try:
-        order = Order.objects.get(id=order_id)
-    except Order.DoesNotExist:
-        return JsonResponse(
-            {"success": False, "error": str(_("Order not found"))}, status=404
-        )
-
-    try:
-        quantity = int(request.POST.get("value"))
-    except (ValueError, TypeError):
-        return JsonResponse(
-            {"success": False, "error": str(_("Invalid quantity"))}, status=400
-        )
-
-    if quantity < 1:
-        return JsonResponse(
-            {"success": False, "error": str(_("Minimum quantity is 1"))}, status=400
-        )
-
-    order.quantity = quantity
-    order.totalcost = order.price * quantity
-    # a smaller quantity must not leave the deposit above the order total
-    order.deposit = min(order.deposit, order.totalcost)
-    order.save()
-
-    logger.info(f"Updated order {order_id} quantity to {quantity} by {request.user}")
-
-    return JsonResponse({"success": True, "pk": order_id, "newValue": quantity})
-
-
-@login_required
-@permission_required("georgeforge.manage_store")
-@require_POST
-def order_update_system(request: WSGIRequest, order_id: int) -> JsonResponse:
-    """AJAX endpoint to update order delivery system
-
-    :param request: WSGIRequest:
-    :param order_id: Order ID:
-    :return: JsonResponse:
-
-    """
-    try:
-        order = Order.objects.get(id=order_id)
-    except Order.DoesNotExist:
-        return JsonResponse(
-            {"success": False, "error": str(_("Order not found"))}, status=404
-        )
-
-    try:
-        system_id = int(request.POST.get("value"))
-    except (ValueError, TypeError):
-        return JsonResponse(
-            {"success": False, "error": str(_("Invalid system ID"))}, status=400
-        )
-
-    try:
-        deliverysystem = (
-            DeliverySystem.objects.select_related("system")
-            .get(system_id=system_id, enabled=True)
-            .system
-        )
-    except DeliverySystem.DoesNotExist:
-        return JsonResponse(
-            {"success": False, "error": str(_("Invalid or disabled delivery system"))},
-            status=400,
-        )
-
-    order.deliverysystem = deliverysystem
-    order.save()
-
-    logger.info(
-        f"Updated order {order_id} delivery system to {system_id} by {request.user}"
-    )
-
-    return JsonResponse(
-        {
-            "success": True,
-            "pk": order_id,
-            "newValue": system_id,
-            "display": deliverysystem.name,
-        }
-    )
-
-
-@login_required
-@permission_required("georgeforge.manage_store")
-@require_POST
-def order_update_estimated_date(request: WSGIRequest, order_id: int) -> JsonResponse:
-    """AJAX endpoint to update order estimated delivery date
-
-    :param request: WSGIRequest:
-    :param order_id: Order ID:
-    :return: JsonResponse:
-
-    """
-    try:
-        order = Order.objects.get(id=order_id)
-    except Order.DoesNotExist:
-        return JsonResponse(
-            {"success": False, "error": str(_("Order not found"))}, status=404
-        )
-
-    date_value = request.POST.get("value")
-
-    old_date = order.estimated_delivery_date
-    if not date_value or date_value.strip() == "":
-        order.estimated_delivery_date = ""
+    if field == "deposit_taken_from_master":
+        updated = orders_qs.update(deposit_taken_from_master=bool(parsed_value))
+    elif field == "delivered_at":
+        updated = orders_qs.update(delivered_at=parsed_value)
     else:
-        order.estimated_delivery_date = date_value.strip()
+        updated_pks = set()
+        status_side_effects = _new_status_side_effects()
+        with transaction.atomic():
+            for order in orders:
+                # Re-fetch status in case a prior order in the same cart session
+                # already cascaded DEPOSIT_RECIEVED to this row.
+                order.refresh_from_db(fields=["status", "delivered_at"])
+                if order.status == parsed_value:
+                    updated_pks.add(order.pk)
+                    continue
+                for entry in _apply_status_transition(
+                    order, parsed_value, side_effects=status_side_effects
+                ):
+                    updated_pks.add(entry["pk"])
+        _run_status_side_effects(status_side_effects)
+        updated = len(updated_pks)
 
-    order.save()
+    logger.info(f"Bulk updated {field} on {updated} order(s) by {request.user}")
 
-    if order.estimated_delivery_date != old_date:
-        send_deliverydateupdate_dm(order)
+    return JsonResponse({"success": True, "updated": updated})
 
-    logger.info(
-        f"Updated order {order_id} estimated delivery date to {order.estimated_delivery_date} by {request.user}"
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_GET
+def order_lookup_items(request: WSGIRequest) -> JsonResponse:
+    """Autocomplete lookup for published EVE ItemTypes (prioritizing ForSale items)."""
+    q = (request.GET.get("q") or "").strip()
+    if len(q) < 2:
+        return JsonResponse({"results": []})
+
+    for_sale_map = {
+        fs.eve_type_id: fs
+        for fs in ForSale.objects.select_related("eve_type__group__category")
+        .filter(eve_type__published=1, eve_type__name__icontains=q)
+        .order_by("eve_type__name")[:25]
+    }
+    results = []
+    seen_ids = set()
+
+    for eve_type_id, fs in for_sale_map.items():
+        seen_ids.add(eve_type_id)
+        results.append(
+            {
+                "id": eve_type_id,
+                "name": fs.eve_type.name,
+                "group_name": _order_group_label(fs.eve_type),
+                "default_price": str(fs.price),
+                "default_deposit": str(fs.deposit),
+                "in_store": True,
+            }
+        )
+
+    remaining = 25 - len(results)
+    if remaining > 0:
+        extra_types = (
+            ItemType.objects.select_related("group__category")
+            .filter(published=1, name__icontains=q)
+            .exclude(id__in=seen_ids)
+            .order_by("name")[:remaining]
+        )
+        for item in extra_types:
+            results.append(
+                {
+                    "id": item.id,
+                    "name": item.name,
+                    "group_name": _order_group_label(item),
+                    "default_price": "",
+                    "default_deposit": "",
+                    "in_store": False,
+                }
+            )
+
+    return JsonResponse({"results": results})
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_GET
+def order_lookup_users(request: WSGIRequest) -> JsonResponse:
+    """Autocomplete lookup for Alliance Auth users by main character or username."""
+    q = (request.GET.get("q") or "").strip()
+    if len(q) < 2:
+        return JsonResponse({"results": []})
+
+    users = (
+        User.objects.filter(is_active=True)
+        .select_related("profile__main_character")
+        .filter(
+            Q(profile__main_character__character_name__icontains=q)
+            | Q(username__icontains=q)
+        )
+        .order_by("profile__main_character__character_name", "username")[:25]
     )
+
+    results = []
+    for user in users:
+        main_char = getattr(getattr(user, "profile", None), "main_character", None)
+        char_name = main_char.character_name if main_char else user.username
+        results.append(
+            {
+                "id": user.id,
+                "character_name": char_name,
+                "username": user.username,
+            }
+        )
+
+    return JsonResponse({"results": results})
+
+
+@login_required
+@permission_required("georgeforge.manage_store")
+@require_POST
+def order_create(request: WSGIRequest) -> JsonResponse:
+    """Create a manual/off-store order directly from Manage Orders."""
+    payload, err_response = _parse_json_object(request)
+    if err_response is not None:
+        return err_response
+
+    form = OrderCreateForm(payload)
+    if not form.is_valid():
+        return JsonResponse(
+            {"success": False, "error": first_form_error(form)}, status=400
+        )
+
+    cd = form.cleaned_data
+    on_behalf = cd["on_behalf"]
+    if on_behalf:
+        order_user, _char_name, manager_err = _manager_order_target()
+        if manager_err or order_user is None:
+            return JsonResponse(
+                {
+                    "success": False,
+                    "error": str(
+                        manager_err or _("Manager order character is not configured")
+                    ),
+                },
+                status=400,
+            )
+    else:
+        order_user = cd["order_user"]
+
+    eve_type = cd["eve_type_id"]
+    deliverysystem = cd["deliverysystem_id"]
+    quantity = cd["quantity"]
+    price = cd["price"]
+    if price is None:
+        listing = ForSale.objects.filter(eve_type=eve_type).first()
+        price = listing.price if listing else Decimal("0.00")
+    totalcost = (price * quantity).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+    paid = cd["paid"]
+
+    status = cd["status"]
+    if status is None:
+        status = (
+            Order.OrderStatus.DEPOSIT_RECIEVED
+            if on_behalf or paid > 0
+            else Order.OrderStatus.PENDING
+        )
+
+    if cd["created_at"] is not None:
+        now_local = timezone.localtime(timezone.now())
+        created_at = timezone.make_aware(
+            datetime.combine(cd["created_at"], now_local.time())
+        )
+    else:
+        created_at = timezone.now()
+
+    delivered_at = cd["delivered_at"]
+    if delivered_at is None and status == Order.OrderStatus.DELIVERED:
+        delivered_at = timezone.localdate()
+
+    order = Order.objects.create(
+        user=order_user,
+        price=price,
+        totalcost=totalcost,
+        deposit=min(paid, totalcost),
+        paid=paid,
+        eve_type=eve_type,
+        quantity=quantity,
+        notes=(cd["notes"] or "").strip(),
+        description="",
+        deliverysystem=deliverysystem,
+        status=status,
+        cart_session_id=str(uuid.uuid4()),
+        estimated_delivery_date=(cd["estimated_delivery_date"] or "").strip(),
+        created_at=created_at,
+        delivered_at=delivered_at,
+        deposit_taken_from_master=cd["deposit_taken_from_master"],
+    )
+
+    order = Order.objects.select_related(*ORDER_SELECT_RELATED).get(pk=order.pk)
+    logger.info(f"Created manual order #{order.id} by {request.user}")
 
     return JsonResponse(
         {
             "success": True,
-            "pk": order_id,
-            "newValue": (
-                str(order.estimated_delivery_date)
-                if order.estimated_delivery_date
-                else ""
-            ),
-        }
+            "order": _serialize_order_row(order, is_admin=True),
+        },
+        status=201,
     )
 
 

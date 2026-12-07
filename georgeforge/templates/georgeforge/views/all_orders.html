@@ -2,64 +2,446 @@
 {% load i18n %}
 {% load static %}
 {% block details %}
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-        <h4 class="mb-0">{% translate "In Progress Orders" %}</h4>
-        <select class="form-select form-select-sm w-auto"
-                aria-label="{% translate 'Status' %}"
-                data-gf-status-filter="table-active-orders">
-            <option value="">{% translate "All statuses" %}</option>
-            {% for value, label in active_status_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-        </select>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2"
+         id="gf-header-row">
+        <div class="btn-group btn-group-sm"
+             role="group"
+             aria-label="{% translate 'Order View' %}"
+             id="gf-bucket-tabs">
+            <button type="button"
+                    class="btn btn-primary active"
+                    data-gf-bucket="active">{% translate "In Progress" %}</button>
+            <button type="button"
+                    class="btn btn-outline-primary"
+                    data-gf-bucket="completed">{% translate "Completed" %}</button>
+            <button type="button"
+                    class="btn btn-outline-primary"
+                    data-gf-bucket="all">{% translate "All Orders" %}</button>
+        </div>
+        <div class="d-flex align-items-center gap-2 ms-auto flex-shrink-0"
+             id="gf-header-actions">
+            <button type="button"
+                    class="btn btn-outline-secondary btn-sm"
+                    id="gf-export-csv">
+                <i class="fa-solid fa-file-csv me-1" aria-hidden="true"></i>
+                {% translate "Export CSV" %}
+            </button>
+            <div class="dropdown">
+                <button class="btn btn-outline-secondary btn-sm dropdown-toggle"
+                        type="button"
+                        id="gf-colvis-btn"
+                        data-bs-toggle="dropdown"
+                        data-bs-auto-close="outside"
+                        aria-expanded="false">
+                    <i class="fa-solid fa-table-columns me-1" aria-hidden="true"></i>
+                    {% translate "Columns" %}
+                </button>
+                <div class="dropdown-menu dropdown-menu-end p-2 gf-colvis-menu"
+                     id="gf-colvis-menu"
+                     aria-labelledby="gf-colvis-btn"></div>
+            </div>
+            <button type="button"
+                    class="btn btn-primary btn-sm"
+                    id="gf-open-create-order"
+                    data-bs-toggle="modal"
+                    data-bs-target="#gf-create-order-modal">
+                <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>
+                {% translate "Add Order" %}
+            </button>
+        </div>
     </div>
-    <div class="table-responsive mb-4">
-        <table class="table table-hover table-striped w-100"
-               id="table-active-orders"
-               data-gf-orders-table
-               data-ajax-url="{% url 'georgeforge:orders_data' %}"
-               data-scope="all"
-               data-bucket="active"
-               data-editable="true"
-               data-show-character="true"
-               data-show-estimated-delivery="true"
-               data-show-notes="true">
-            {% include "georgeforge/partials/order_table_header.html" with show_character=True show_estimated_delivery=True show_notes=True %}
+    <div class="d-flex align-items-center px-2 py-1 mb-2 rounded border bg-body-tertiary gf-kpi-strip"
+         id="gf-summary-bar">
+        <span class="d-inline-flex align-items-baseline gap-1 text-nowrap flex-shrink-0">
+            <span class="text-muted gf-kpi-label">{% translate "Orders / Units" %}</span>
+            <strong class="gf-num" id="gf-kpi-orders">0 / 0</strong>
+        </span>
+        <span class="d-inline-flex align-items-baseline gap-1 text-nowrap flex-shrink-0">
+            <span class="text-muted gf-kpi-label">{% translate "Total" %}</span>
+            <strong class="gf-num" id="gf-kpi-total">0.00 ISK</strong>
+        </span>
+        <span class="d-inline-flex align-items-baseline gap-1 text-nowrap flex-shrink-0">
+            <span class="text-muted gf-kpi-label">{% translate "Deposits" %}</span>
+            <strong class="gf-num" id="gf-kpi-paid">0.00 ISK</strong>
+        </span>
+        <span class="d-inline-flex align-items-baseline gap-1 text-nowrap flex-shrink-0">
+            <span class="text-muted gf-kpi-label">{% translate "Remaining" %}</span>
+            <strong class="gf-num" id="gf-kpi-remaining">0.00 ISK</strong>
+        </span>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-2 gf-toolbar-row"
+         id="gf-toolbar-row">
+        <div class="input-group input-group-sm gf-search-group">
+            <span class="input-group-text">
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+            </span>
+            <input type="search"
+                   id="gf-search-input"
+                   class="form-control"
+                   placeholder="{% translate 'Search pilot, item, group, status, system, notes, or #ID...' %}"
+                   aria-label="{% translate 'Search orders' %}"
+                   autocomplete="off" />
+        </div>
+        <div class="d-none align-items-center justify-content-end gap-1 gf-active-chips"
+             id="gf-active-chips"></div>
+        <div class="d-flex align-items-center gap-2 flex-shrink-0 ms-auto gf-toolbar-controls"
+             id="gf-toolbar-controls">
+            <div class="dropdown">
+                <button class="btn btn-outline-secondary btn-sm dropdown-toggle"
+                        type="button"
+                        id="gf-filters-btn"
+                        data-bs-toggle="dropdown"
+                        data-bs-auto-close="outside"
+                        aria-expanded="false">
+                    <i class="fa-solid fa-filter me-1" aria-hidden="true"></i>
+                    {% translate "Filters" %}
+                    <span class="badge text-bg-primary ms-1 d-none" id="gf-filters-count">0</span>
+                </button>
+                <div class="dropdown-menu dropdown-menu-end p-3 gf-filter-popover"
+                     id="gf-filter-popover"
+                     aria-labelledby="gf-filters-btn">
+                    <div class="d-flex flex-column gap-3">
+                        <div>
+                            <div class="d-flex justify-content-between align-items-baseline mb-1">
+                                <span class="form-label gf-filter-label mb-0 fw-semibold">{% translate "Status" %}</span>
+                                <span class="gf-filter-state-hint text-muted" id="gf-filter-status-hint">{% translate "All" %}</span>
+                            </div>
+                            <div class="gf-filter-options"
+                                 id="gf-filter-status"
+                                 role="group"
+                                 aria-label="{% translate 'Status' %}">
+                                {% for value, label in active_status_choices %}
+                                    <input type="checkbox"
+                                           class="btn-check gf-filter-check"
+                                           id="gf-status-opt-{{ value }}"
+                                           value="{{ value }}"
+                                           autocomplete="off" />
+                                    <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                           for="gf-status-opt-{{ value }}">{{ label }}</label>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <div>
+                            <div class="d-flex justify-content-between align-items-baseline mb-1">
+                                <span class="form-label gf-filter-label mb-0 fw-semibold">{% translate "Group" %}</span>
+                                <span class="gf-filter-state-hint text-muted" id="gf-filter-group-hint">{% translate "All" %}</span>
+                            </div>
+                            <div class="gf-filter-options gf-filter-options-scroll"
+                                 id="gf-filter-group"
+                                 role="group"
+                                 aria-label="{% translate 'Group' %}">
+                                {% for group in item_groups %}
+                                    <input type="checkbox"
+                                           class="btn-check gf-filter-check"
+                                           id="gf-group-opt-{{ forloop.counter }}"
+                                           value="{{ group.id }}"
+                                           autocomplete="off" />
+                                    <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                           for="gf-group-opt-{{ forloop.counter }}">{{ group.name }}</label>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <div>
+                            <div class="d-flex justify-content-between align-items-baseline mb-1">
+                                <span class="form-label gf-filter-label mb-0 fw-semibold">
+                                    {% translate "Deposit Taken from Master Wallet" %}
+                                </span>
+                                <span class="gf-filter-state-hint text-muted"
+                                      id="gf-filter-deposit-master-hint">{% translate "All" %}</span>
+                            </div>
+                            <div class="gf-filter-options"
+                                 id="gf-filter-deposit-master"
+                                 role="group"
+                                 aria-label="{% translate 'Deposit Taken from Master Wallet' %}">
+                                <input type="checkbox"
+                                       class="btn-check gf-filter-check"
+                                       id="gf-deposit-master-yes"
+                                       value="yes"
+                                       autocomplete="off" />
+                                <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                       for="gf-deposit-master-yes">{% translate "Yes" %}</label>
+                                <input type="checkbox"
+                                       class="btn-check gf-filter-check"
+                                       id="gf-deposit-master-no"
+                                       value="no"
+                                       autocomplete="off" />
+                                <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                       for="gf-deposit-master-no">{% translate "No" %}</label>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="form-label gf-filter-label mb-1 fw-semibold">{% translate "Order Date" %}</label>
+                            <div class="input-group input-group-sm">
+                                <input type="date"
+                                       id="gf-filter-order-from"
+                                       class="form-control"
+                                       aria-label="{% translate 'Order date from' %}" />
+                                <input type="date"
+                                       id="gf-filter-order-to"
+                                       class="form-control"
+                                       aria-label="{% translate 'Order date to' %}" />
+                            </div>
+                        </div>
+                        <div>
+                            <label class="form-label gf-filter-label mb-1 fw-semibold">{% translate "Delivery Date" %}</label>
+                            <div class="input-group input-group-sm">
+                                <input type="date"
+                                       id="gf-filter-delivery-from"
+                                       class="form-control"
+                                       aria-label="{% translate 'Delivery date from' %}" />
+                                <input type="date"
+                                       id="gf-filter-delivery-to"
+                                       class="form-control"
+                                       aria-label="{% translate 'Delivery date to' %}" />
+                            </div>
+                        </div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top">
+                        <button type="button"
+                                class="btn btn-outline-secondary btn-sm"
+                                id="gf-filter-reset">{% translate "Reset all" %}</button>
+                        <button type="button"
+                                class="btn btn-primary btn-sm"
+                                id="gf-filters-done">{% translate "Done" %}</button>
+                    </div>
+                </div>
+            </div>
+            <select id="gf-page-length"
+                    class="form-select form-select-sm w-auto"
+                    aria-label="{% translate 'Rows per page' %}">
+                <option value="10">10 / pg</option>
+                <option value="25" selected>25 / pg</option>
+                <option value="50">50 / pg</option>
+                <option value="100">100 / pg</option>
+            </select>
+        </div>
+    </div>
+    <div class="card border-primary bg-body-tertiary d-none py-2 px-3 mb-2 flex-row align-items-center justify-content-between flex-wrap gap-2"
+         id="gf-bulk-bar"
+         role="region"
+         aria-label="{% translate 'Bulk Actions' %}">
+        <div class="d-flex align-items-center gap-2">
+            <strong id="gf-bulk-count">0</strong>
+            <span>{% translate "selected" %}</span>
+            <button type="button"
+                    class="btn btn-outline-secondary btn-sm py-0 px-2"
+                    id="gf-bulk-clear">{% translate "Clear" %}</button>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <div class="btn-group btn-group-sm" role="group">
+                <button type="button"
+                        class="btn btn-success"
+                        data-gf-bulk-deposit-taken="true">
+                    {% translate "Deposit Taken from Master Wallet: Yes" %}
+                </button>
+                <button type="button"
+                        class="btn btn-outline-secondary"
+                        data-gf-bulk-deposit-taken="false">{% translate "No" %}</button>
+            </div>
+            <div class="input-group input-group-sm w-auto">
+                <select id="gf-bulk-status"
+                        class="form-select"
+                        aria-label="{% translate 'Bulk Status' %}">
+                    <option value="">{% translate "Status..." %}</option>
+                    {% for value, label in all_status_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                </select>
+                <button type="button"
+                        class="btn btn-primary"
+                        id="gf-bulk-status-apply">{% translate "Apply" %}</button>
+            </div>
+            <div class="input-group input-group-sm w-auto">
+                <input type="date"
+                       id="gf-bulk-delivered-at"
+                       class="form-control"
+                       aria-label="{% translate 'Bulk Delivery Date' %}" />
+                <button type="button"
+                        class="btn btn-primary"
+                        id="gf-bulk-delivered-apply">{% translate "Set Delivery" %}</button>
+            </div>
+        </div>
+    </div>
+    <div class="gf-sheet-wrapper">
+        <table class="table table-sm table-bordered table-hover table-striped w-100 gf-sheet-table"
+               id="table-manage-orders"
+               data-ajax-url="{% url 'georgeforge:orders_data' %}">
+            <thead>
+                <tr>
+                    <th class="text-center">
+                        <input type="checkbox"
+                               class="form-check-input"
+                               id="gf-select-all"
+                               aria-label="{% translate 'Select all orders on page' %}" />
+                    </th>
+                    <th class="text-end">{% translate "#" %}</th>
+                    <th class="text-start">{% translate "Order Date" %}</th>
+                    <th class="text-start">{% translate "Pilot" %}</th>
+                    <th class="text-start">{% translate "Item" %}</th>
+                    <th class="text-start">{% translate "Group" %}</th>
+                    <th class="text-end">{% translate "Qty" %}</th>
+                    <th class="text-end">{% translate "Price / Hull" %}</th>
+                    <th class="text-end">{% translate "Sub Total" %}</th>
+                    <th class="text-end">{% translate "Total" %}</th>
+                    <th class="text-end">{% translate "Deposit" %}</th>
+                    <th class="text-center">{% translate "Deposit Taken from Master Wallet" %}</th>
+                    <th class="text-end">{% translate "Remaining" %}</th>
+                    <th class="text-start">{% translate "Status" %}</th>
+                    <th class="text-start">{% translate "ETA" %}</th>
+                    <th class="text-start">{% translate "Delivery Date" %}</th>
+                    <th class="text-end" title="{% translate 'Time to Complete' %}">{% translate "Time to Complete" %}</th>
+                    <th class="text-start">{% translate "System" %}</th>
+                    <th class="text-start">{% translate "Notes" %}</th>
+                </tr>
+            </thead>
             <tbody></tbody>
         </table>
     </div>
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-        <h4 class="mb-0">{% translate "Completed Orders" %}</h4>
-        <select class="form-select form-select-sm w-auto"
-                aria-label="{% translate 'Status' %}"
-                data-gf-status-filter="table-completed-orders">
-            <option value="">{% translate "All statuses" %}</option>
-            {% for value, label in completed_status_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-        </select>
-    </div>
-    <div class="table-responsive">
-        <table class="table table-hover table-striped w-100"
-               id="table-completed-orders"
-               data-gf-orders-table
-               data-ajax-url="{% url 'georgeforge:orders_data' %}"
-               data-scope="all"
-               data-bucket="completed"
-               data-editable="false"
-               data-show-character="true"
-               data-show-estimated-delivery="true"
-               data-show-notes="false">
-            {% include "georgeforge/partials/order_table_header.html" with show_character=True show_estimated_delivery=True show_notes=False %}
-            <tbody></tbody>
-        </table>
+    <div class="modal fade"
+         id="gf-create-order-modal"
+         tabindex="-1"
+         aria-labelledby="gf-create-order-modal-label"
+         aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <form id="gf-create-order-form" novalidate>
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="gf-create-order-modal-label">{% translate "Add Manual Order" %}</h5>
+                        <button type="button"
+                                class="btn-close"
+                                data-bs-dismiss="modal"
+                                aria-label="{% translate 'Close' %}"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="alert alert-danger d-none" id="gf-create-error" role="alert"></div>
+                        {% if manager_character_name %}
+                            <div class="form-check mb-3">
+                                <input class="form-check-input"
+                                       type="checkbox"
+                                       id="gf-create-on-behalf" />
+                                <label class="form-check-label" for="gf-create-on-behalf">
+                                    {% blocktranslate %}Corp Spare Stock (place under {{ manager_character_name }}){% endblocktranslate %}
+                                </label>
+                            </div>
+                        {% endif %}
+                        <div class="row g-3">
+                            <div class="col-md-6" id="gf-create-pilot-group">
+                                <label for="gf-create-user-id" class="form-label">{% translate "Pilot" %}</label>
+                                <select id="gf-create-user-id"
+                                        class="form-select form-select-sm"
+                                        placeholder="{% translate 'Search character or username...' %}"></select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="gf-create-eve-type-id" class="form-label">{% translate "Item" %}</label>
+                                <select id="gf-create-eve-type-id"
+                                        class="form-select form-select-sm"
+                                        placeholder="{% translate 'Search EVE item...' %}"></select>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <label for="gf-create-quantity" class="form-label">{% translate "Quantity" %}</label>
+                                <input type="number"
+                                       class="form-control form-control-sm"
+                                       id="gf-create-quantity"
+                                       min="1"
+                                       step="1"
+                                       value="1"
+                                       required />
+                            </div>
+                            <div class="col-6 col-md-4">
+                                <label for="gf-create-price" class="form-label">{% translate "Price / Hull (ISK)" %}</label>
+                                <input type="text"
+                                       inputmode="decimal"
+                                       class="form-control form-control-sm"
+                                       id="gf-create-price"
+                                       value="0" />
+                            </div>
+                            <div class="col-12 col-md-5">
+                                <label for="gf-create-paid" class="form-label">{% translate "Deposit Received (ISK)" %}</label>
+                                <input type="text"
+                                       inputmode="decimal"
+                                       class="form-control form-control-sm"
+                                       id="gf-create-paid"
+                                       value="0" />
+                            </div>
+                            <div class="col-md-6">
+                                <label for="gf-create-system" class="form-label">{% translate "Delivery System" %}</label>
+                                <select id="gf-create-system" class="form-select form-select-sm" required>
+                                    {% for ds in delivery_systems %}<option value="{{ ds.id }}">{{ ds.name }}</option>{% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="gf-create-status" class="form-label">{% translate "Status" %}</label>
+                                <select id="gf-create-status" class="form-select form-select-sm">
+                                    {% for value, label in all_status_choices %}
+                                        <option value="{{ value }}" {% if value == 25 %}selected{% endif %}>{{ label }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label for="gf-create-order-date" class="form-label">{% translate "Order Date" %}</label>
+                                <input type="date"
+                                       class="form-control form-control-sm"
+                                       id="gf-create-order-date" />
+                            </div>
+                            <div class="col-md-4">
+                                <label for="gf-create-eta" class="form-label">{% translate "ETA" %}</label>
+                                <input type="text"
+                                       class="form-control form-control-sm"
+                                       id="gf-create-eta"
+                                       maxlength="50"
+                                       placeholder="{% translate 'e.g. 2026-05-01' %}" />
+                            </div>
+                            <div class="col-md-4">
+                                <label for="gf-create-delivered-at" class="form-label">{% translate "Delivery Date" %}</label>
+                                <input type="date"
+                                       class="form-control form-control-sm"
+                                       id="gf-create-delivered-at" />
+                            </div>
+                            <div class="col-12">
+                                <div class="form-check">
+                                    <input class="form-check-input"
+                                           type="checkbox"
+                                           id="gf-create-deposit-taken" />
+                                    <label class="form-check-label" for="gf-create-deposit-taken">
+                                        {% translate "Deposit Taken from Master Wallet" %}
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="col-12">
+                                <label for="gf-create-notes" class="form-label">{% translate "Notes" %}</label>
+                                <textarea class="form-control form-control-sm"
+                                          id="gf-create-notes"
+                                          rows="2"
+                                          maxlength="4096"></textarea>
+                            </div>
+                            <div class="col-12">
+                                <div class="d-flex flex-wrap gap-3 small text-muted border-top pt-2">
+                                    <span>{% translate "Total" %}: <strong id="gf-create-preview-total" class="gf-num">0.00 ISK</strong></span>
+                                    <span>{% translate "Remaining" %}: <strong id="gf-create-preview-remaining" class="gf-num">0.00 ISK</strong></span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button"
+                                class="btn btn-outline-secondary btn-sm"
+                                data-bs-dismiss="modal">{% translate "Cancel" %}</button>
+                        <button type="submit"
+                                class="btn btn-primary btn-sm"
+                                id="gf-create-submit">{% translate "Create Order" %}</button>
+                    </div>
+                </form>
+            </div>
+        </div>
     </div>
     {{ orders_meta|json_script:"georgeforge-orders-meta" }}
 {% endblock details %}
 {% block extra_javascript %}
     {{ block.super }}
     {% include "bundles/datatables-2-js-bs5.html" %}
-    {% include "bundles/datatables-2-responsive-js.html" %}
-    <script src="{% static 'georgeforge/js/orders-table.js' %}"></script>
+    {% include "georgeforge/bundles/tom-select-js.html" %}
+    <script src="{% static 'georgeforge/js/manage-orders.js' %}"></script>
 {% endblock extra_javascript %}
 {% block extra_css %}
     {{ block.super }}
     {% include "bundles/datatables-2-css-bs5.html" %}
-    {% include "bundles/datatables-2-responsive-css.html" %}
+    {% include "georgeforge/bundles/tom-select-css.html" %}
 {% endblock extra_css %}

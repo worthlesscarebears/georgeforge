@@ -15,6 +15,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 # Alliance Auth (External Libs)
@@ -377,6 +378,8 @@ class Order(models.Model):
             models.Index(
                 fields=["user", "status", "-id"], name="gf_order_user_status_id_idx"
             ),
+            models.Index(fields=["-created_at"], name="gf_order_created_at_idx"),
+            models.Index(fields=["delivered_at"], name="gf_order_delivered_at_idx"),
         ]
 
     class OrderStatus(models.IntegerChoices):
@@ -384,7 +387,7 @@ class Order(models.Model):
 
         PENDING = 10, _("Pending")
         AWAITING_DEPOSIT = 20, _("Awaiting Deposit")
-        DEPOSIT_RECIEVED = 25, _("Deposit Recieved")
+        DEPOSIT_RECIEVED = 25, _("Deposit Received")
         BUILDING_PARTS = 30, _("Building Parts")
         BUILDING_HULL = 35, _("Building Hull")
         AWAITING_FINAL_PAYMENT = 40, _("Contract Up")
@@ -506,6 +509,59 @@ class Order(models.Model):
         blank=True,
         help_text=_("Line total before discount, if any"),
     )
+
+    created_at = models.DateTimeField(
+        _("Order Date"),
+        default=timezone.now,
+        help_text=_("Date and time the order was placed"),
+    )
+
+    delivered_at = models.DateField(
+        _("Delivery Date"),
+        null=True,
+        blank=True,
+        help_text=_("Date when the order was delivered"),
+    )
+
+    deposit_taken_from_master = models.BooleanField(
+        _("Deposit taken from Master"),
+        default=False,
+        db_index=True,
+        help_text=_("Whether the deposit has been reconciled from the Master wallet"),
+    )
+
+    @property
+    def subtotal(self) -> Decimal:
+        """Pre-discount line subtotal (Price per Hull x Quantity)."""
+        if self.original_price is not None:
+            return self.original_price
+        return self.price * self.quantity
+
+    @property
+    def effective_total(self) -> Decimal:
+        """Order total matching sheet semantics (0 for Rejected/Cancelled)."""
+        if self.status == self.OrderStatus.REJECTED:
+            return Decimal("0.00")
+        return self.totalcost
+
+    @property
+    def remaining(self) -> Decimal:
+        """Remaining balance (Total - Deposit/Paid; 0 for Rejected/Cancelled)."""
+        if self.status == self.OrderStatus.REJECTED:
+            return Decimal("0.00")
+        return self.totalcost - self.paid
+
+    @property
+    def time_to_complete(self) -> int | None:
+        """Days between Order Date and Delivery Date, if delivered."""
+        if not self.delivered_at or not self.created_at:
+            return None
+        created_date = (
+            timezone.localtime(self.created_at).date()
+            if timezone.is_aware(self.created_at)
+            else self.created_at.date()
+        )
+        return max((self.delivered_at - created_date).days, 0)
 
     @property
     def invoice_ref(self):

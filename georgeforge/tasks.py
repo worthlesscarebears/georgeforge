@@ -3,7 +3,7 @@
 # Standard Library
 import json
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 # Third Party
 import requests
@@ -243,9 +243,10 @@ def send_order_webhook(order_pk, updated=False, update_type=0):
         embed.add_field(
             name="New status", value=f"```{order.get_status_display()}```", inline=True
         )
+        order_date = order.created_at or timezone.now()
         embed.add_field(
             name="Order Date (M/D/Y)",
-            value=f"```{str(datetime.now().strftime('%m/%d/%Y'))}```",  # i hate this as much as you do, i know
+            value=f"```{order_date.strftime('%m/%d/%Y')}```",
         )
         match update_type:
             case 0:  # DEPOSIT_PAID
@@ -371,7 +372,14 @@ def send_order_invoice(order):
         return 0
 
     due = timezone.now() + timedelta(days=app_settings.GEORGEFORGE_DEPOSIT_DUE)
-    character_id = order.user.profile.main_character.id
+    main_character = getattr(order.user.profile, "main_character", None)
+    if main_character is None:
+        logger.warning(
+            f"Cannot send invoice for order session {order.cart_session_id}: "
+            f"user {order.user} has no main character"
+        )
+        return 0
+    character_id = main_character.id
     inv = Order.generate_invoice(character_id, orders, due)
     if inv.amount < 1:
         logger.error(
