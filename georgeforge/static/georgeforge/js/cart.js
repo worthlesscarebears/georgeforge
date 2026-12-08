@@ -140,7 +140,7 @@
             const decreaseBtn = document.createElement("button");
             decreaseBtn.type = "button";
             decreaseBtn.className =
-                "btn btn-sm btn-outline-secondary decrease-quantity";
+                "btn btn-sm btn-secondary decrease-quantity";
             decreaseBtn.dataset.index = index;
             decreaseBtn.textContent = "-";
 
@@ -151,7 +151,7 @@
             const increaseBtn = document.createElement("button");
             increaseBtn.type = "button";
             increaseBtn.className =
-                "btn btn-sm btn-outline-secondary increase-quantity";
+                "btn btn-sm btn-secondary increase-quantity";
             increaseBtn.dataset.index = index;
             increaseBtn.textContent = "+";
 
