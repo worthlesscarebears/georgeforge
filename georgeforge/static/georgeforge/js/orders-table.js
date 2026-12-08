@@ -199,11 +199,14 @@
                     ajax: {
                         url: ajaxUrl,
                         data: (d) => {
-                            d.scope = scope;
-                            d.bucket = bucket;
+                            const extra = {
+                                scope,
+                                bucket,
+                            };
                             if (filterSelect && filterSelect.value) {
-                                d.status_filter = filterSelect.value;
+                                extra.status_filter = filterSelect.value;
                             }
+                            return gf.compactDataTablesParams(d, extra);
                         },
                     },
                 }),

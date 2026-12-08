@@ -428,6 +428,30 @@ class OrdersDataApiTests(TestCase):
                     f"Sort failed for {col_name} {direction}",
                 )
 
+        # Compact multi-column sort (only sorted column data names sent, no full columns[] array)
+        resp_multi = self.client.get(
+            self.url,
+            {
+                "draw": "2",
+                "start": "0",
+                "length": "25",
+                "scope": "all",
+                "bucket": "active",
+                "order[0][column]": "17",
+                "order[0][dir]": "asc",
+                "columns[17][data]": "delivery_system_name",
+                "order[1][column]": "6",
+                "order[1][dir]": "desc",
+                "columns[6][data]": "quantity",
+            },
+        )
+        self.assertEqual(resp_multi.status_code, 200)
+        multi_rows = resp_multi.json()["data"]
+        self.assertEqual(
+            [(r["delivery_system_name"], -r["quantity"]) for r in multi_rows],
+            sorted([(r["delivery_system_name"], -r["quantity"]) for r in multi_rows]),
+        )
+
     def test_global_search(self):
         self.client.force_login(self.users["manager"])
 
@@ -1831,3 +1855,14 @@ class ViewsTemplatesAndI18nTests(TestCase):
         self.assertIn('data-deposit="2500.50"', html)
         self.assertIn('data-sort="123456.75"', html)
         self.assertIn('data-sort="2500.50"', html)
+
+    def test_datatables_requests_use_compact_query_params(self):
+        js_dir = Path(__file__).resolve().parents[1] / "static" / "georgeforge" / "js"
+        common_js = (js_dir / "common.js").read_text(encoding="utf-8")
+        manage_js = (js_dir / "manage-orders.js").read_text(encoding="utf-8")
+        orders_js = (js_dir / "orders-table.js").read_text(encoding="utf-8")
+
+        self.assertIn("function compactDataTablesParams(", common_js)
+        self.assertIn("compactDataTablesParams,", common_js)
+        self.assertIn("return gf.compactDataTablesParams(d, extra);", manage_js)
+        self.assertIn("return gf.compactDataTablesParams(d, extra);", orders_js)
