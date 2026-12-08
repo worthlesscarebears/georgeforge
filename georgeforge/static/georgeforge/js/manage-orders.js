@@ -1061,6 +1061,8 @@
         const depositMasterHintEl = document.getElementById(
             "gf-filter-deposit-master-hint",
         );
+        const buildIdMinEl = document.getElementById("gf-filter-build-id-min");
+        const buildIdMaxEl = document.getElementById("gf-filter-build-id-max");
         const orderFromEl = document.getElementById("gf-filter-order-from");
         const orderToEl = document.getElementById("gf-filter-order-to");
         const deliveryFromEl = document.getElementById(
@@ -1071,6 +1073,12 @@
         const bulkBarEl = document.getElementById("gf-bulk-bar");
         const bulkCountEl = document.getElementById("gf-bulk-count");
         const bulkClearBtn = document.getElementById("gf-bulk-clear");
+
+        function readNonNegativeIntInput(el) {
+            if (!el) return "";
+            const raw = el.value.trim();
+            return /^\d+$/.test(raw) ? raw : "";
+        }
 
         function readMultiFilter(containerEl) {
             if (!containerEl) {
@@ -1195,6 +1203,27 @@
                     text: formatMultiChipText(masterLabel, depositState.labels),
                     title: `${masterFullLabel}: ${depositState.labels.join(", ")}`,
                 });
+            }
+
+            const buildIdMin = readNonNegativeIntInput(buildIdMinEl);
+            const buildIdMax = readNonNegativeIntInput(buildIdMaxEl);
+            if (buildIdMin || buildIdMax) {
+                let text;
+                if (buildIdMin && buildIdMax) {
+                    text = gf.gettext("Build ID: #%(min)s – #%(max)s", {
+                        min: buildIdMin,
+                        max: buildIdMax,
+                    });
+                } else if (buildIdMin) {
+                    text = gf.gettext("Build ID: ≥ #%(min)s", {
+                        min: buildIdMin,
+                    });
+                } else {
+                    text = gf.gettext("Build ID: ≤ #%(max)s", {
+                        max: buildIdMax,
+                    });
+                }
+                chips.push({ key: "build_id", text, title: text });
             }
 
             if (
@@ -1434,6 +1463,16 @@
                             d.deposit_master_filter =
                                 depositState.values.join(",");
                         }
+                        const buildIdMin =
+                            readNonNegativeIntInput(buildIdMinEl);
+                        if (buildIdMin) {
+                            d.build_id_min = buildIdMin;
+                        }
+                        const buildIdMax =
+                            readNonNegativeIntInput(buildIdMaxEl);
+                        if (buildIdMax) {
+                            d.build_id_max = buildIdMax;
+                        }
                         if (orderFromEl && orderFromEl.value) {
                             d.order_date_from = orderFromEl.value;
                         }
@@ -1541,15 +1580,39 @@
             }
         });
 
+        let lastBuildIdFilter = `${readNonNegativeIntInput(buildIdMinEl)}|${readNonNegativeIntInput(buildIdMaxEl)}`;
+        function applyBuildIdFilter() {
+            const nextKey = `${readNonNegativeIntInput(buildIdMinEl)}|${readNonNegativeIntInput(buildIdMaxEl)}`;
+            if (nextKey === lastBuildIdFilter) {
+                return;
+            }
+            lastBuildIdFilter = nextKey;
+            renderActiveFilterChips();
+            dt.ajax.reload();
+        }
+        const debouncedBuildIdFilter = debounce(applyBuildIdFilter, 250);
+        [buildIdMinEl, buildIdMaxEl].forEach((el) => {
+            if (el) {
+                el.addEventListener("input", debouncedBuildIdFilter);
+                el.addEventListener("change", applyBuildIdFilter);
+            }
+        });
+
         function resetAllFilters() {
             clearMultiFilter(statusFilterEl);
             clearMultiFilter(groupFilterEl);
             clearMultiFilter(depositMasterFilterEl);
-            [orderFromEl, orderToEl, deliveryFromEl, deliveryToEl].forEach(
-                (el) => {
-                    if (el) el.value = "";
-                },
-            );
+            [
+                buildIdMinEl,
+                buildIdMaxEl,
+                orderFromEl,
+                orderToEl,
+                deliveryFromEl,
+                deliveryToEl,
+            ].forEach((el) => {
+                if (el) el.value = "";
+            });
+            lastBuildIdFilter = "|";
             if (searchInputEl) {
                 searchInputEl.value = "";
             }
@@ -1576,6 +1639,14 @@
                         "deposit_master_filter",
                         depositState.values.join(","),
                     );
+                }
+                const buildIdMin = readNonNegativeIntInput(buildIdMinEl);
+                if (buildIdMin) {
+                    params.set("build_id_min", buildIdMin);
+                }
+                const buildIdMax = readNonNegativeIntInput(buildIdMaxEl);
+                if (buildIdMax) {
+                    params.set("build_id_max", buildIdMax);
                 }
                 if (orderFromEl && orderFromEl.value) {
                     params.set("order_date_from", orderFromEl.value);
@@ -1650,6 +1721,10 @@
                     clearMultiFilter(groupFilterEl);
                 } else if (key === "deposit_master") {
                     clearMultiFilter(depositMasterFilterEl);
+                } else if (key === "build_id") {
+                    if (buildIdMinEl) buildIdMinEl.value = "";
+                    if (buildIdMaxEl) buildIdMaxEl.value = "";
+                    lastBuildIdFilter = "|";
                 } else if (key === "order_date") {
                     if (orderFromEl) orderFromEl.value = "";
                     if (orderToEl) orderToEl.value = "";

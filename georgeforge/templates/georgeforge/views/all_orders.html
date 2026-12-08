@@ -170,6 +170,29 @@
                             </div>
                         </div>
                         <div>
+                            <label class="form-label gf-filter-label mb-1 fw-semibold">{% translate "Build ID" %}</label>
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text">&ge;</span>
+                                <input type="number"
+                                       id="gf-filter-build-id-min"
+                                       class="form-control"
+                                       min="1"
+                                       step="1"
+                                       inputmode="numeric"
+                                       placeholder="{% translate 'Min' %}"
+                                       aria-label="{% translate 'Build ID greater than or equal to' %}" />
+                                <span class="input-group-text">&le;</span>
+                                <input type="number"
+                                       id="gf-filter-build-id-max"
+                                       class="form-control"
+                                       min="1"
+                                       step="1"
+                                       inputmode="numeric"
+                                       placeholder="{% translate 'Max' %}"
+                                       aria-label="{% translate 'Build ID less than or equal to' %}" />
+                            </div>
+                        </div>
+                        <div>
                             <label class="form-label gf-filter-label mb-1 fw-semibold">{% translate "Order Date" %}</label>
                             <div class="input-group input-group-sm">
                                 <input type="date"

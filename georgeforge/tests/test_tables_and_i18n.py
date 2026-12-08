@@ -1003,6 +1003,148 @@ class OrdersDataApiTests(TestCase):
             self.client.get(export_url, {"bucket": "bogus"}).status_code, 400
         )
 
+    def test_build_id_range_filter_api_and_export(self):
+        self.client.force_login(self.users["manager"])
+        export_url = reverse("georgeforge:orders_export_csv")
+
+        all_ids = sorted(
+            [
+                self.order_buyer_pending.id,
+                self.order_buyer_building.id,
+                self.order_buyer_delivered.id,
+                self.order_other_active.id,
+                self.order_other_rejected.id,
+                self.order_no_char.id,
+            ]
+        )
+        # Inclusive lower bound (build_id_min)
+        resp_min = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "all", "build_id_min": str(all_ids[3])},
+        )
+        self.assertEqual(resp_min.status_code, 200)
+        payload_min = resp_min.json()
+        self.assertEqual(payload_min["recordsTotal"], 6)
+        self.assertEqual(payload_min["recordsFiltered"], 3)
+        self.assertEqual(
+            sorted(r["id"] for r in payload_min["data"]),
+            all_ids[3:],
+        )
+
+        # Inclusive upper bound (build_id_max)
+        resp_max = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "all", "build_id_max": str(all_ids[2])},
+        )
+        self.assertEqual(resp_max.status_code, 200)
+        payload_max = resp_max.json()
+        self.assertEqual(payload_max["recordsFiltered"], 3)
+        self.assertEqual(
+            sorted(r["id"] for r in payload_max["data"]),
+            all_ids[:3],
+        )
+
+        # Both bounds (inclusive range) + KPI summary updates accordingly
+        resp_range = self.client.get(
+            self.url,
+            {
+                "scope": "all",
+                "bucket": "all",
+                "build_id_min": str(all_ids[1]),
+                "build_id_max": str(all_ids[3]),
+            },
+        )
+        self.assertEqual(resp_range.status_code, 200)
+        payload_range = resp_range.json()
+        self.assertEqual(payload_range["recordsFiltered"], 3)
+        self.assertEqual(
+            sorted(r["id"] for r in payload_range["data"]),
+            all_ids[1:4],
+        )
+        self.assertEqual(payload_range["summary"]["order_count"], 3)
+
+        # Single ID (min == max)
+        resp_exact = self.client.get(
+            self.url,
+            {
+                "scope": "all",
+                "bucket": "all",
+                "build_id_min": str(self.order_buyer_building.id),
+                "build_id_max": str(self.order_buyer_building.id),
+            },
+        )
+        self.assertEqual(
+            [r["id"] for r in resp_exact.json()["data"]],
+            [self.order_buyer_building.id],
+        )
+
+        # Inverted range (min > max) and max=0 return 0 rows cleanly
+        resp_inverted = self.client.get(
+            self.url,
+            {
+                "scope": "all",
+                "bucket": "all",
+                "build_id_min": str(all_ids[4]),
+                "build_id_max": str(all_ids[1]),
+            },
+        )
+        self.assertEqual(resp_inverted.status_code, 200)
+        self.assertEqual(resp_inverted.json()["recordsFiltered"], 0)
+        self.assertEqual(resp_inverted.json()["data"], [])
+
+        resp_zero_max = self.client.get(
+            self.url,
+            {"scope": "all", "bucket": "all", "build_id_max": "0"},
+        )
+        self.assertEqual(resp_zero_max.status_code, 200)
+        self.assertEqual(resp_zero_max.json()["recordsFiltered"], 0)
+
+        # Malformed or negative bounds are ignored silently
+        resp_malformed = self.client.get(
+            self.url,
+            {
+                "scope": "all",
+                "bucket": "all",
+                "build_id_min": "abc",
+                "build_id_max": "-5",
+            },
+        )
+        self.assertEqual(resp_malformed.status_code, 200)
+        self.assertEqual(resp_malformed.json()["recordsFiltered"], 6)
+
+        # CSV export respects build_id_min and build_id_max
+        resp_csv = self.client.get(
+            export_url,
+            {
+                "bucket": "all",
+                "build_id_min": str(all_ids[2]),
+                "build_id_max": str(all_ids[4]),
+                "columns[1][data]": "id",
+                "order[0][column]": "1",
+                "order[0][dir]": "asc",
+            },
+        )
+        self.assertEqual(resp_csv.status_code, 200)
+        csv_rows = list(
+            csv.reader(
+                io.StringIO(b"".join(resp_csv.streaming_content).decode("utf-8"))
+            )
+        )
+        self.assertEqual([int(r[0]) for r in csv_rows[1:]], all_ids[2:5])
+
+        # scope="mine" ignores manager-only build_id filters
+        self.client.force_login(self.users["buyer"])
+        resp_mine = self.client.get(
+            self.url,
+            {
+                "scope": "mine",
+                "bucket": "active",
+                "build_id_max": "0",
+            },
+        )
+        self.assertEqual(resp_mine.status_code, 200)
+        self.assertEqual(resp_mine.json()["recordsFiltered"], 2)
+
 
 class EveTypeIconTests(TestCase):
     """Tests for evetype_icon template filter and helper functions."""
@@ -1616,6 +1758,8 @@ class ViewsTemplatesAndI18nTests(TestCase):
         self.assertIn("gf-bulk-bar", all_html)
         self.assertIn("gf-create-order-modal", all_html)
         self.assertIn("gf-export-csv", all_html)
+        self.assertIn("gf-filter-build-id-min", all_html)
+        self.assertIn("gf-filter-build-id-max", all_html)
         self.assertIn(reverse("georgeforge:orders_export_csv"), all_html)
         self.assertIn("georgeforge/js/manage-orders.js", all_html)
         self.assertIn(reverse("georgeforge:javascript-catalog"), all_html)
