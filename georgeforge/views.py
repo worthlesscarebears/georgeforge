@@ -1101,6 +1101,14 @@ def _build_orders_querysets(request: WSGIRequest, cd: dict):
             )
             has_filter = True
 
+        if cd["build_id_min"] is not None:
+            filtered_qs = filtered_qs.filter(id__gte=cd["build_id_min"])
+            has_filter = True
+
+        if cd["build_id_max"] is not None:
+            filtered_qs = filtered_qs.filter(id__lte=cd["build_id_max"])
+            has_filter = True
+
         if cd["order_date_from"] is not None:
             start_dt = timezone.make_aware(
                 datetime.combine(cd["order_date_from"], time.min)

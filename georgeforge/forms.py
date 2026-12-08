@@ -436,6 +436,8 @@ class OrdersDataQueryForm(forms.Form):
     order_date_to = ISODateField(required=False)
     delivery_date_from = ISODateField(required=False)
     delivery_date_to = ISODateField(required=False)
+    build_id_min = forms.IntegerField(required=False, min_value=0)
+    build_id_max = forms.IntegerField(required=False, min_value=0)
 
     @staticmethod
     def _split_multi(querydict, name: str) -> list[str]:
@@ -515,15 +517,18 @@ class OrdersDataQueryForm(forms.Form):
             raw_length = 25
         cleaned["length"] = max(1, min(raw_length, 100))
 
-        # Ignore malformed optional dates silently (keeps existing DataTables contract)
-        for date_field in (
+        # Ignore malformed optional dates and numeric bounds silently
+        # (keeps existing DataTables contract)
+        for optional_field in (
             "order_date_from",
             "order_date_to",
             "delivery_date_from",
             "delivery_date_to",
+            "build_id_min",
+            "build_id_max",
         ):
-            if date_field in self.errors:
-                del self.errors[date_field]
-                cleaned[date_field] = None
+            if optional_field in self.errors:
+                del self.errors[optional_field]
+                cleaned[optional_field] = None
 
         return cleaned
