@@ -12,22 +12,22 @@
                     class="btn btn-primary active"
                     data-gf-bucket="active">{% translate "In Progress" %}</button>
             <button type="button"
-                    class="btn btn-outline-primary"
+                    class="btn btn-secondary"
                     data-gf-bucket="completed">{% translate "Completed" %}</button>
             <button type="button"
-                    class="btn btn-outline-primary"
+                    class="btn btn-secondary"
                     data-gf-bucket="all">{% translate "All Orders" %}</button>
         </div>
         <div class="d-flex align-items-center gap-2 ms-auto flex-shrink-0"
              id="gf-header-actions">
             <button type="button"
-                    class="btn btn-outline-secondary btn-sm"
+                    class="btn btn-secondary btn-sm"
                     id="gf-export-csv">
                 <i class="fa-solid fa-file-csv me-1" aria-hidden="true"></i>
                 {% translate "Export CSV" %}
             </button>
             <div class="dropdown">
-                <button class="btn btn-outline-secondary btn-sm dropdown-toggle"
+                <button class="btn btn-secondary btn-sm dropdown-toggle"
                         type="button"
                         id="gf-colvis-btn"
                         data-bs-toggle="dropdown"
@@ -50,7 +50,7 @@
             </button>
         </div>
     </div>
-    <div class="d-flex align-items-center px-2 py-1 mb-2 rounded border bg-body-tertiary gf-kpi-strip"
+    <div class="d-flex align-items-center px-2 py-1 mb-2 rounded gf-kpi-strip"
          id="gf-summary-bar">
         <span class="d-inline-flex align-items-baseline gap-1 text-nowrap flex-shrink-0">
             <span class="text-muted gf-kpi-label">{% translate "Orders / Units" %}</span>
@@ -87,7 +87,7 @@
         <div class="d-flex align-items-center gap-2 flex-shrink-0 ms-auto gf-toolbar-controls"
              id="gf-toolbar-controls">
             <div class="dropdown">
-                <button class="btn btn-outline-secondary btn-sm dropdown-toggle"
+                <button class="btn btn-secondary btn-sm dropdown-toggle"
                         type="button"
                         id="gf-filters-btn"
                         data-bs-toggle="dropdown"
@@ -95,12 +95,12 @@
                         aria-expanded="false">
                     <i class="fa-solid fa-filter me-1" aria-hidden="true"></i>
                     {% translate "Filters" %}
-                    <span class="badge text-bg-primary ms-1 d-none" id="gf-filters-count">0</span>
+                    <span class="badge gf-filter-badge ms-1 d-none" id="gf-filters-count">0</span>
                 </button>
-                <div class="dropdown-menu dropdown-menu-end p-3 gf-filter-popover"
+                <div class="dropdown-menu dropdown-menu-end p-0 gf-filter-popover"
                      id="gf-filter-popover"
                      aria-labelledby="gf-filters-btn">
-                    <div class="d-flex flex-column gap-3">
+                    <div class="p-3 d-flex flex-column gap-3 gf-filter-body">
                         <div>
                             <div class="d-flex justify-content-between align-items-baseline mb-1">
                                 <span class="form-label gf-filter-label mb-0 fw-semibold">{% translate "Status" %}</span>
@@ -116,7 +116,7 @@
                                            id="gf-status-opt-{{ value }}"
                                            value="{{ value }}"
                                            autocomplete="off" />
-                                    <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                    <label class="btn btn-sm gf-filter-opt"
                                            for="gf-status-opt-{{ value }}">{{ label }}</label>
                                 {% endfor %}
                             </div>
@@ -136,7 +136,7 @@
                                            id="gf-group-opt-{{ forloop.counter }}"
                                            value="{{ group.id }}"
                                            autocomplete="off" />
-                                    <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                    <label class="btn btn-sm gf-filter-opt"
                                            for="gf-group-opt-{{ forloop.counter }}">{{ group.name }}</label>
                                 {% endfor %}
                             </div>
@@ -158,14 +158,14 @@
                                        id="gf-deposit-master-yes"
                                        value="yes"
                                        autocomplete="off" />
-                                <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                <label class="btn btn-sm gf-filter-opt"
                                        for="gf-deposit-master-yes">{% translate "Yes" %}</label>
                                 <input type="checkbox"
                                        class="btn-check gf-filter-check"
                                        id="gf-deposit-master-no"
                                        value="no"
                                        autocomplete="off" />
-                                <label class="btn btn-outline-secondary btn-sm gf-filter-opt"
+                                <label class="btn btn-sm gf-filter-opt"
                                        for="gf-deposit-master-no">{% translate "No" %}</label>
                             </div>
                         </div>
@@ -219,9 +219,9 @@
                             </div>
                         </div>
                     </div>
-                    <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top">
+                    <div class="d-flex justify-content-between align-items-center px-3 py-2 gf-filter-footer">
                         <button type="button"
-                                class="btn btn-outline-secondary btn-sm"
+                                class="btn btn-secondary btn-sm"
                                 id="gf-filter-reset">{% translate "Reset all" %}</button>
                         <button type="button"
                                 class="btn btn-primary btn-sm"
@@ -239,7 +239,7 @@
             </select>
         </div>
     </div>
-    <div class="card border-primary bg-body-tertiary d-none py-2 px-3 mb-2 flex-row align-items-center justify-content-between flex-wrap gap-2"
+    <div class="card border-primary d-none py-2 px-3 mb-2 flex-row align-items-center justify-content-between flex-wrap gap-2"
          id="gf-bulk-bar"
          role="region"
          aria-label="{% translate 'Bulk Actions' %}">
@@ -247,7 +247,7 @@
             <strong id="gf-bulk-count">0</strong>
             <span>{% translate "selected" %}</span>
             <button type="button"
-                    class="btn btn-outline-secondary btn-sm py-0 px-2"
+                    class="btn btn-secondary btn-sm py-0 px-2"
                     id="gf-bulk-clear">{% translate "Clear" %}</button>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -258,7 +258,7 @@
                     {% translate "Deposit Taken from Master Wallet: Yes" %}
                 </button>
                 <button type="button"
-                        class="btn btn-outline-secondary"
+                        class="btn btn-secondary"
                         data-gf-bulk-deposit-taken="false">{% translate "No" %}</button>
             </div>
             <div class="input-group input-group-sm w-auto">
@@ -445,7 +445,7 @@
                     </div>
                     <div class="modal-footer">
                         <button type="button"
-                                class="btn btn-outline-secondary btn-sm"
+                                class="btn btn-secondary btn-sm"
                                 data-bs-dismiss="modal">{% translate "Cancel" %}</button>
                         <button type="submit"
                                 class="btn btn-primary btn-sm"
@@ -464,7 +464,7 @@
     <script src="{% static 'georgeforge/js/manage-orders.js' %}"></script>
 {% endblock extra_javascript %}
 {% block extra_css %}
-    {{ block.super }}
     {% include "bundles/datatables-2-css-bs5.html" %}
     {% include "georgeforge/bundles/tom-select-css.html" %}
+    {{ block.super }}
 {% endblock extra_css %}

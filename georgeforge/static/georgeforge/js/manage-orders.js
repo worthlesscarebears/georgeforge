@@ -605,7 +605,7 @@
                 `<textarea class="form-control form-control-sm gf-editor-input mb-1" rows="2" maxlength="4096">${gf.escapeHtml(current)}</textarea>` +
                 `<div class="d-flex gap-1 justify-content-end">` +
                 `<button type="button" class="btn btn-success btn-sm gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
-                `<button type="button" class="btn btn-outline-secondary btn-sm gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+                `<button type="button" class="btn btn-secondary btn-sm gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
                 `</div>` +
                 `</div>`;
         } else if (field === "created_at" || field === "delivered_at") {
@@ -618,21 +618,21 @@
                 `<input type="date" class="form-control gf-editor-input" value="${gf.escapeHtml(current)}" />` +
                 `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
                 `${clearBtn}` +
-                `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+                `<button type="button" class="btn btn-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
                 `</div>`;
         } else if (field === "quantity") {
             editorHtml =
                 `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input-sm justify-content-end">` +
                 `<input type="number" min="1" step="1" class="form-control gf-editor-input" value="${gf.escapeHtml(current)}" />` +
                 `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
-                `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+                `<button type="button" class="btn btn-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
                 `</div>`;
         } else if (field === "price" || field === "paid") {
             editorHtml =
                 `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input justify-content-end">` +
                 `<input type="text" inputmode="decimal" class="form-control gf-editor-input" value="${gf.escapeHtml(current)}" />` +
                 `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
-                `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+                `<button type="button" class="btn btn-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
                 `</div>`;
         } else {
             const placeholder =
@@ -643,7 +643,7 @@
                 `<div class="input-group input-group-sm gf-editor-wrap gf-inline-input">` +
                 `<input type="text" maxlength="50" class="form-control gf-editor-input" placeholder="${placeholder}" value="${gf.escapeHtml(current)}" />` +
                 `<button type="button" class="btn btn-success gf-editor-save" title="${saveLabel}"><i class="fa-solid fa-check"></i></button>` +
-                `<button type="button" class="btn btn-outline-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
+                `<button type="button" class="btn btn-secondary gf-editor-cancel" title="${cancelLabel}"><i class="fa-solid fa-xmark"></i></button>` +
                 `</div>`;
         }
 
@@ -1119,11 +1119,14 @@
                     count: state.values.length,
                 });
                 hintEl.classList.remove("text-muted");
-                hintEl.classList.add("text-primary", "fw-semibold");
+                hintEl.classList.add("gf-filter-state-active", "fw-semibold");
             } else {
                 hintEl.textContent = gf.gettext("All");
                 hintEl.classList.add("text-muted");
-                hintEl.classList.remove("text-primary", "fw-semibold");
+                hintEl.classList.remove(
+                    "gf-filter-state-active",
+                    "fw-semibold",
+                );
             }
         }
 
@@ -1256,12 +1259,9 @@
                 filtersCountEl.classList.toggle("d-none", chips.length === 0);
             }
             if (filtersBtnEl) {
+                filtersBtnEl.classList.toggle("btn-primary", chips.length > 0);
                 filtersBtnEl.classList.toggle(
-                    "btn-outline-primary",
-                    chips.length > 0,
-                );
-                filtersBtnEl.classList.toggle(
-                    "btn-outline-secondary",
+                    "btn-secondary",
                     chips.length === 0,
                 );
             }
@@ -1304,7 +1304,7 @@
                         const isActive = btn.dataset.gfBucket === currentBucket;
                         btn.classList.toggle("active", isActive);
                         btn.classList.toggle("btn-primary", isActive);
-                        btn.classList.toggle("btn-outline-primary", !isActive);
+                        btn.classList.toggle("btn-secondary", !isActive);
                     });
             }
 
@@ -1334,7 +1334,7 @@
                         : "";
                     opts +=
                         `<input type="checkbox" class="btn-check gf-filter-check" id="${gf.escapeHtml(id)}" value="${gf.escapeHtml(valStr)}" autocomplete="off"${checkedAttr} />` +
-                        `<label class="btn btn-outline-secondary btn-sm gf-filter-opt" for="${gf.escapeHtml(id)}">${gf.escapeHtml(st.label)}</label>`;
+                        `<label class="btn btn-sm gf-filter-opt" for="${gf.escapeHtml(id)}">${gf.escapeHtml(st.label)}</label>`;
                 });
                 statusFilterEl.innerHTML = opts;
             }

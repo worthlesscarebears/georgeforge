@@ -1866,3 +1866,43 @@ class ViewsTemplatesAndI18nTests(TestCase):
         self.assertIn("compactDataTablesParams,", common_js)
         self.assertIn("return gf.compactDataTablesParams(d, extra);", manage_js)
         self.assertIn("return gf.compactDataTablesParams(d, extra);", orders_js)
+
+    def test_manage_orders_avoids_darkly_incompatible_classes_and_vars(self):
+        self.client.force_login(self.users["manager"])
+        resp = self.client.get(reverse("georgeforge:all_orders"))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+
+        # Alliance Auth's Bootswatch Darkly theme leaves --bs-tertiary-bg /
+        # --bs-secondary-bg at light values while --bs-body-color is white,
+        # and uses dark #444 for .btn-outline-secondary (and Materia uses #fff).
+        self.assertNotIn("bg-body-tertiary", html)
+        self.assertNotIn("bg-body-secondary", html)
+        self.assertNotIn("btn-outline-secondary", html)
+
+        # georgeforge.css must load after Tom Select CSS so theme overrides apply
+        self.assertLess(
+            html.index("tom-select.bootstrap5.min.css"),
+            html.index("georgeforge/css/georgeforge.css"),
+        )
+
+        css_path = (
+            Path(__file__).resolve().parents[1]
+            / "static"
+            / "georgeforge"
+            / "css"
+            / "georgeforge.css"
+        )
+        css = css_path.read_text(encoding="utf-8")
+        self.assertNotIn("var(--bs-tertiary-bg)", css)
+        self.assertNotIn("var(--bs-secondary-bg)", css)
+
+        manage_js_path = (
+            Path(__file__).resolve().parents[1]
+            / "static"
+            / "georgeforge"
+            / "js"
+            / "manage-orders.js"
+        )
+        manage_js = manage_js_path.read_text(encoding="utf-8")
+        self.assertNotIn("btn-outline-secondary", manage_js)
