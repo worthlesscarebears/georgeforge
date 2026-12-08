@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.2](https://github.com/worthlesscarebears/georgeforge/compare/v0.10.1...v0.10.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ui:** fix Darkly and Materia theme contrast across Manage Orders ([#117](https://github.com/worthlesscarebears/georgeforge/issues/117)) ([b13db2b](https://github.com/worthlesscarebears/georgeforge/commit/b13db2b1dd02d86e97e429a1d2429dab054b4663))
+
 ## [0.10.1](https://github.com/worthlesscarebears/georgeforge/compare/v0.10.0...v0.10.1) (2026-12-08)
 
 
