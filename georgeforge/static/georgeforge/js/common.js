@@ -322,6 +322,45 @@
         return tpl ? tpl.innerHTML.trim() : "";
     }
 
+    function compactDataTablesParams(d, extra = {}) {
+        const params = {
+            draw: d && d.draw !== undefined ? d.draw : 1,
+            start: d && d.start !== undefined ? d.start : 0,
+            length: d && d.length !== undefined ? d.length : 25,
+        };
+
+        const searchValue =
+            d && d.search && typeof d.search.value === "string"
+                ? d.search.value
+                : "";
+        if (searchValue !== "") {
+            params["search[value]"] = searchValue;
+        }
+
+        const columns = Array.isArray(d && d.columns) ? d.columns : [];
+        const order = Array.isArray(d && d.order) ? d.order : [];
+        order.forEach((entry, idx) => {
+            if (!entry) return;
+            const colIdx = Number(entry.column);
+            if (!Number.isInteger(colIdx) || colIdx < 0) return;
+            const dir = String(entry.dir || "asc");
+            params[`order[${idx}][column]`] = colIdx;
+            params[`order[${idx}][dir]`] = dir;
+            const col = columns[colIdx];
+            if (col && typeof col.data === "string" && col.data) {
+                params[`columns[${colIdx}][data]`] = col.data;
+            }
+        });
+
+        Object.entries(extra || {}).forEach(([key, value]) => {
+            if (value !== undefined && value !== null && value !== "") {
+                params[key] = value;
+            }
+        });
+
+        return params;
+    }
+
     function getDataTablesDefaults(overrides = {}) {
         const config = getConfig();
         const dtLanguageUrl =
@@ -384,6 +423,7 @@
         formatIsoDate,
         escapeHtml,
         renderEveTypeHtml,
+        compactDataTablesParams,
         getDataTablesDefaults,
     });
 })();

@@ -1446,45 +1446,48 @@
                 ajax: {
                     url: ajaxUrl,
                     data: (d) => {
-                        d.scope = "all";
-                        d.bucket = currentBucket;
+                        const extra = {
+                            scope: "all",
+                            bucket: currentBucket,
+                        };
                         const statusState = readMultiFilter(statusFilterEl);
                         if (statusState.active) {
-                            d.status_filter = statusState.values.join(",");
+                            extra.status_filter = statusState.values.join(",");
                         }
                         const groupState = readMultiFilter(groupFilterEl);
                         if (groupState.active) {
-                            d.group_filter = groupState.values.join(",");
+                            extra.group_filter = groupState.values.join(",");
                         }
                         const depositState = readMultiFilter(
                             depositMasterFilterEl,
                         );
                         if (depositState.active) {
-                            d.deposit_master_filter =
+                            extra.deposit_master_filter =
                                 depositState.values.join(",");
                         }
                         const buildIdMin =
                             readNonNegativeIntInput(buildIdMinEl);
                         if (buildIdMin) {
-                            d.build_id_min = buildIdMin;
+                            extra.build_id_min = buildIdMin;
                         }
                         const buildIdMax =
                             readNonNegativeIntInput(buildIdMaxEl);
                         if (buildIdMax) {
-                            d.build_id_max = buildIdMax;
+                            extra.build_id_max = buildIdMax;
                         }
                         if (orderFromEl && orderFromEl.value) {
-                            d.order_date_from = orderFromEl.value;
+                            extra.order_date_from = orderFromEl.value;
                         }
                         if (orderToEl && orderToEl.value) {
-                            d.order_date_to = orderToEl.value;
+                            extra.order_date_to = orderToEl.value;
                         }
                         if (deliveryFromEl && deliveryFromEl.value) {
-                            d.delivery_date_from = deliveryFromEl.value;
+                            extra.delivery_date_from = deliveryFromEl.value;
                         }
                         if (deliveryToEl && deliveryToEl.value) {
-                            d.delivery_date_to = deliveryToEl.value;
+                            extra.delivery_date_to = deliveryToEl.value;
                         }
+                        return gf.compactDataTablesParams(d, extra);
                     },
                 },
             }),
