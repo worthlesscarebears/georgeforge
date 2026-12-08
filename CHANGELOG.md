@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/worthlesscarebears/georgeforge/compare/v0.10.0...v0.10.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **manage-orders:** compact DataTables query params to avoid 414 URI Too Long ([#115](https://github.com/worthlesscarebears/georgeforge/issues/115)) ([0e7b772](https://github.com/worthlesscarebears/georgeforge/commit/0e7b772708537c9ce1ba90251369c681d4b5baca))
+
 ## [0.10.0](https://github.com/worthlesscarebears/georgeforge/compare/v0.9.1...v0.10.0) (2026-12-08)
 
 
