@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.3](https://github.com/worthlesscarebears/georgeforge/compare/v0.10.2...v0.10.3) (2026-12-12)
+
+
+### Miscellaneous Chores
+
+* release 0.10.3 ([fb57c67](https://github.com/worthlesscarebears/georgeforge/commit/fb57c6791b931331c6ad592aa125908914e64174))
+
 ## [0.10.2](https://github.com/worthlesscarebears/georgeforge/compare/v0.10.1...v0.10.2) (2026-12-08)
 
 
