@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.4](https://github.com/worthlesscarebears/georgeforge/compare/v0.10.3...v0.10.4) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** update dependency django-eveonline-sde to v2 ([#104](https://github.com/worthlesscarebears/georgeforge/issues/104)) ([76cedaa](https://github.com/worthlesscarebears/georgeforge/commit/76cedaa6364163ebdda4716be85f68f574e5a026))
+
 ## [0.10.3](https://github.com/worthlesscarebears/georgeforge/compare/v0.10.2...v0.10.3) (2026-12-12)
 
 
